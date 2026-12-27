@@ -1,0 +1,11 @@
+{
+  "Id": "WotRServiceBar",
+  "DisplayName": "WotR Service Bar · 扩展菜单栏",
+  "Author": "WotR Service Bar",
+  "Version": "0.1.0",
+  "ManagerVersion": "0.27.14",
+  "HomePage": "https://github.com/cccccjjjjoker/wotr-service-bar",
+  "LoadAfter": ["DCE", "VisualAdjustments2"],
+  "AssemblyName": "WotRServiceBar.dll",
+  "EntryMethod": "WotRServiceBar.Main.Load"
+}

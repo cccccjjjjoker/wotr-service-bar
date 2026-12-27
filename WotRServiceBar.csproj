@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameDir Condition="'$(GameDir)' == ''">$(WOTR_GAME_PATH)</GameDir>
+    <Managed>$(GameDir)\Wrath_Data\Managed</Managed>
+    <ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>true</ResolveAssemblyReferenceIgnoreTargetFrameworkAttributeVersionMismatch>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src\*.cs"/>
+    <None Update="Info.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Reference Include="Assembly-CSharp" HintPath="$(Managed)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="Assembly-CSharp-firstpass" HintPath="$(Managed)\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="Owlcat.Runtime.Core" HintPath="$(Managed)\Owlcat.Runtime.Core.dll" Private="false" />
+    <Reference Include="Owlcat.Runtime.UI" HintPath="$(Managed)\Owlcat.Runtime.UI.dll" Private="false" />
+    <Reference Include="Owlcat.Runtime.Validation" HintPath="$(Managed)\Owlcat.Runtime.Validation.dll" Private="false" />
+    <Reference Include="UniRx" HintPath="$(Managed)\UniRx.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(Managed)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(Managed)\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="UnityEngine.UIModule" HintPath="$(Managed)\UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.IMGUIModule" HintPath="$(Managed)\UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(Managed)\UnityEngine.TextRenderingModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TextCoreModule" HintPath="$(Managed)\UnityEngine.TextCoreModule.dll" Private="false" />
+    <Reference Include="Unity.TextMeshPro" HintPath="$(Managed)\Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(Managed)\UnityModManager\0Harmony.dll" Private="false" />
+    <Reference Include="UnityModManager" HintPath="$(Managed)\UnityModManager\UnityModManager.dll" Private="false" />
+  </ItemGroup>
+</Project>
