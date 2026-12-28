@@ -3,6 +3,8 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using Kingmaker.PubSubSystem;
+using Kingmaker.UI;
 using Kingmaker.UI.FullScreenUITypes;
 using Kingmaker.UI.MVVM._PCView.ServiceWindows.Menu;
 using Kingmaker.UI.MVVM._VM.ServiceWindows;
@@ -21,21 +23,65 @@ namespace WotRServiceBar
         static readonly ConditionalWeakTable<ServiceWindowsMenuVM,Bar> Bars = new ConditionalWeakTable<ServiceWindowsMenuVM,Bar>();
         static readonly ConditionalWeakTable<Item,Module> Created = new ConditionalWeakTable<Item,Module>();
         static readonly System.Reflection.MethodInfo Add = AccessTools.Method(typeof(ServiceWindowsMenuVM),"AddDisposable",new[]{typeof(IDisposable)});
+        static Module requested;
+        static ServiceWindowsType activeType;
+
+        static Module ForKey(ServiceWindowsMenuVM menu,string key)
+        {
+            if(menu?.SelectionGroup==null) return null;
+            foreach(var item in menu.SelectionGroup.EntitiesCollection)
+                if(item!=null && Created.TryGetValue(item,out var page) && page.Key==key) return page;
+            return null;
+        }
+
+        // The game may build the menu inside HandleOpenWindowOfType. Resolve the
+        // final number only once that menu's actual entities exist.
+        internal static bool Request(Module module,ServiceWindowsVM windows)
+        {
+            if (module.Enabled!=null && !module.Enabled()) return false;
+            var previous=requested;
+            requested=module;
+            try
+            {
+                var id=(ServiceWindowsType)module.Type;
+                if(windows==null)
+                {
+                    EventBus.RaiseEvent<INewServiceWindowUIHandler>(h=>h.HandleOpenWindowOfType(id));
+                    return true;
+                }
+                var actual=ForKey(windows.ServiceWindowsMenuVM.Value,module.Key);
+                if(actual!=null && (int)windows.CurrentWindow==actual.Type) return true;
+                windows.HandleOpenWindowOfType(id);
+                actual=ForKey(windows.ServiceWindowsMenuVM.Value,module.Key);
+                return actual!=null && (int)windows.CurrentWindow==actual.Type;
+            }
+            finally { requested=previous; }
+        }
+
+        [HarmonyPrefix,HarmonyPatch(typeof(ServiceWindowsMenuVM),"SelectWindow")]
+        static bool ResolveRequest(ServiceWindowsMenuVM __instance,ref ServiceWindowsType type)
+        {
+            if(requested==null || requested.Type!=(int)type) return true;
+            var effective=ForKey(__instance,requested.Key);
+            if(effective==null) return false;
+            type=(ServiceWindowsType)effective.Type;
+            return true;
+        }
 
         [HarmonyPostfix, HarmonyPriority(Priority.Last)]
         [HarmonyPatch(typeof(ServiceWindowsMenuVM),"CreateEntities")]
         static void RegisterPages(ServiceWindowsMenuVM __instance, List<Item> ___m_EntitiesList)
         {
-            foreach(var page in ServiceBar.Pages)
+            foreach(var registration in ServiceBar.Pages.ToArray())
             {
                 try
                 {
+                    if(registration.Enabled!=null && !registration.Enabled()) continue;
+                    if(___m_EntitiesList.Any(e=>Created.TryGetValue(e,out var used) && used.Key==registration.Key)) continue;
                     var ids = ___m_EntitiesList.Select(e=>(int)e.ServiceWindowsType).ToList();
-                    if (ids.Contains(page.Type))
-                    {
-                        Main.Entry.Logger.Warning("Window ID already in use: "+page.Key);
-                        continue;
-                    }
+                    int slot=Routing.Allocate(registration.Type,ids,ServiceBar.Reserved);
+                    var page=registration.ForMenu(slot);
+                    if(slot!=registration.Type) Main.Entry?.Logger.Log(page.Key+" reassigned to "+slot);
                     var item = new Item((ServiceWindowsType)page.Type);
                     Add.Invoke(__instance,new object[]{item});
                     Created.Add(item,page);
@@ -68,15 +114,22 @@ namespace WotRServiceBar
                 var top=__instance.transform;
                 var items=group.EntitiesCollection.Where(e=>e.ServiceWindowsType!=ServiceWindowsType.Equipment &&
                     e.ServiceWindowsType!=ServiceWindowsType.SmartItem).ToArray();
-                if (!items.Any(e=>ServiceBar.Find((int)e.ServiceWindowsType)!=null)) return;
+                if (!items.Any(e=>Created.TryGetValue(e,out _) || ServiceBar.Find((int)e.ServiceWindowsType)!=null ||
+                    (int)e.ServiceWindowsType==51 && top.Find("Spheres")!=null)) return;
                 var views=___m_MenuEntities.Where(v=>v!=null).Distinct().ToList();
                 var template=top.Find("Spellbook")?.GetComponent<Tab>();
+                var ids=items.Select(i=>(int)i.ServiceWindowsType).ToArray();
+                var names=new Dictionary<int,string>();
+                bool legacy=Routing.LegacySphere(ids,views.Select(v=>v.name).ToArray());
                 foreach(var item in items)
                 {
                     var id=(int)item.ServiceWindowsType;
                     bool added=Created.TryGetValue(item,out var module);
-                    string name=added ? module.Button : (id==50 ? "Map(Clone)" : ServiceBar.Find(id)?.Button);
+                    var existing=ServiceBar.Find(id);
+                    string name=added ? module.Button : id==50 ? "Map(Clone)" :
+                        id==51 && legacy ? "Spheres" : existing?.Build==null ? existing?.Button : null;
                     if (name==null) continue;
+                    names[id]=name;
                     var view=top.Find(name)?.GetComponent<Tab>();
                     if (added && view==null && template!=null)
                     {
@@ -87,8 +140,7 @@ namespace WotRServiceBar
                     }
                     if (view!=null && !views.Contains(view)) views.Add(view);
                 }
-                var plan=Routing.Order(items.Select(i=>(int)i.ServiceWindowsType).ToArray(),
-                    views.Select(v=>v.name).ToArray(), id=>ServiceBar.Find(id)?.Button);
+                var plan=Routing.Order(ids,views.Select(v=>v.name).ToArray(),id=>names.TryGetValue(id,out var n)?n:null);
                 if (plan==null)
                 {
                     Main.Entry.Logger.Warning("Unrecognized selector. Keeping provider order.");
@@ -167,10 +219,24 @@ namespace WotRServiceBar
             if (Bars.TryGetValue(__instance,out var bar)) bar.Refresh();
         }
 
+        [HarmonyPrefix,HarmonyPatch(typeof(ServiceWindowsVM),"ShowWindow")]
+        static void BeforeShow(ServiceWindowsVM __instance,ServiceWindowsType type)
+        {
+            activeType=ServiceWindowsType.None;
+            var group=__instance.ServiceWindowsMenuVM.Value?.SelectionGroup;
+            if(group==null) return;
+            foreach(var item in group.EntitiesCollection)
+                if(item!=null && item.ServiceWindowsType==type && Created.TryGetValue(item,out _))
+                {
+                    activeType=type;
+                    break;
+                }
+        }
+
         [HarmonyPostfix,HarmonyPatch(typeof(ServiceWindowsVM),"GetFullScreenUIType")]
         static void Screen(ServiceWindowsType type, ref FullScreenUIType __result)
         {
-            if (ServiceBar.Find((int)type)?.Build!=null && __result==FullScreenUIType.Unknown)
+            if (activeType!=ServiceWindowsType.None && type==activeType && __result==FullScreenUIType.Unknown)
                 __result=FullScreenUIType.SpellBook;
         }
 
@@ -179,6 +245,8 @@ namespace WotRServiceBar
             if (!(tab.GetViewModel() is Item item)) return null;
             if (Created.TryGetValue(item,out var custom)) return custom;
             int id=(int)item.ServiceWindowsType;
+            if(id==51 && tab.name=="Spheres" && tab.transform.parent.Find("DCE_MechAugmentTab")==null)
+                return ServiceBar.OldSpheres;
             var mod=id==50 ? ServiceBar.Visual : ServiceBar.Find(id);
             return mod?.Build==null && mod?.Button==tab.name ? mod : null;
         }

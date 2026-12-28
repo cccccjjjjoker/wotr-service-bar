@@ -111,7 +111,11 @@ namespace WotRServiceBar
                 if (view==null || !child.gameObject.activeSelf) continue;
                 var mod=Binding.Resolve(view);
                 if (mod==null || (mod.Content!=null && windows.Find(mod.Content)==null)) continue;
-                if (tabs.Any(t=>t.Mod==mod)) return false;
+                if(tabs.Any(t=>t.Mod.Key==mod.Key || t.Mod.Type==mod.Type))
+                {
+                    Main.Entry.Logger.Warning("Duplicate service tab ignored: "+mod.Key);
+                    continue;
+                }
                 tabs.Add(new Slot { Mod=mod,Button=(RectTransform)child,Index=child.GetSiblingIndex() });
             }
             if (!tabs.Any(t=>t.Mod!=ServiceBar.Visual)) return false;
@@ -223,8 +227,8 @@ namespace WotRServiceBar
                 float delta=height;
                 if (adapter!=null)
                 {
-                    if(adapter.Mod.Type==51) delta=Mathf.Max(0,bottom+8-106);
-                    if(adapter.Mod.Type==52) delta=Routing.Inset(full,full*.095f,bottom);
+                    if(adapter.Mod.Key=="dce.mech") delta=Mathf.Max(0,bottom+8-106);
+                    if(adapter.Mod.Key=="cotw.spheres") delta=Routing.Inset(full,full*.095f,bottom);
                 }
                 else if(!IsGamePage(child)) continue;
                 if (delta<=0 || rt.anchorMax.y-rt.anchorMin.y<.5f) continue;
@@ -253,8 +257,24 @@ namespace WotRServiceBar
             shifts.Clear();
         }
 
+        // Third-party providers own their activation and teardown. Never turn on a
+        // legacy root ourselves. Clear residual visibility only in this menu.
+        private void HideOtherRoots(int type)
+        {
+            if(windows==null) return;
+            foreach(var slot in tabs)
+            {
+                if(slot.Mod.Content==null || slot.Mod.Type==type) continue;
+                var content=windows.Find(slot.Mod.Content);
+                if(content!=null && content.gameObject.activeSelf)
+                    content.gameObject.SetActive(false);
+            }
+        }
+
         internal void Select(int type)
         {
+            if(active!=null && selected!=type) HidePage();
+            HideOtherRoots(type);
             selected=type;
             CloseOptions();
             // VA2 supplies its own toolbar in precisely this space while its editor is open.
@@ -292,7 +312,20 @@ namespace WotRServiceBar
 
         internal void Refresh()
         {
-            try { active?.Refresh?.Invoke(); } catch(Exception ex) { Main.Error(ex); }
+            var page=active;
+            try { page?.Refresh?.Invoke(); }
+            catch(Exception ex)
+            {
+                Main.Error(ex);
+                if(page!=active || host==null) return;
+                HidePage();
+                pages.Remove(selected);
+                if(page.Root!=null) Object.Destroy(page.Root.gameObject);
+                active=new Page { UI=ui,Root=Box(host,"Error") };
+                ui.Text(active.Root,"页面刷新失败，请切换标签重试。");
+                var message=active.Root;
+                active.Closed=()=>Object.Destroy(message.gameObject);
+            }
         }
 
         internal void HidePage()
@@ -366,6 +399,7 @@ namespace WotRServiceBar
             disposed=true;
             if(watcher!=null) watcher.Resize=null;
             HidePage();
+            HideOtherRoots(0);
             UndoShifts();
             if(top!=null)
             {

@@ -1,5 +1,11 @@
 # 更新日志 · Changelog
 
+## 0.2.0　可选页面接入测试版
+
+- 支持机械飞升 0.6.2 通过 RegisterHosted 注册，替换旧适配入口。支持按菜单避让已占用编号，保留原排序键。
+- 识别旧版魔域和 fix4 的不同编号，统一处理页面关闭、切换队友和内容区留白。单个页面出错时可切换其他页面。
+- 仅离线验证，未在游戏中安装或运行。
+
 ## v0.1.0 · 模组菜单，另开一排
 
 **首个公开测试版，适用于 PC 鼠标键盘界面。** 下载 [WotRServiceBar-0.1.0.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.1.0/WotRServiceBar-0.1.0.zip)，用 Unity Mod Manager 0.27.14 或更高版本安装。框架不含其他 MOD。

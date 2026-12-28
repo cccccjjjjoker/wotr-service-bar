@@ -13,6 +13,10 @@ static class Scenarios
     }
     public static void Run()
     {
+        Check(Routing.Allocate(12000,new[]{12000,12001,12003},new[]{12002,12004})==12005);
+        Check(Routing.Allocate(12000,new[]{51,52},new[]{12000})==12000);
+        Check(!Routing.LegacySphere(new[]{51,52},new[]{"Spheres","DCE_MechAugmentTab"}));
+        Check(!Routing.LegacySphere(new[]{51},new[]{"Spheres","DCE_MechAugmentTab"}));
         for(int mask=0;mask<32;mask++)
         {
             var ids=new List<int>{2,4,5,6,7,8};

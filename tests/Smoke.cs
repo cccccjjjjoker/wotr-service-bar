@@ -41,9 +41,10 @@ class Smoke
         var game=Assembly.LoadFrom(Path.Combine(managed,"Assembly-CSharp.dll"));
         var merge=Get(harmony,"HarmonyLib.HarmonyMethodExtensions").GetMethod("GetMergedFromMethod");
         var original=Get(harmony,"HarmonyLib.PatchTools").GetMethod("GetOriginalMethod",BindingFlags.NonPublic|BindingFlags.Static);
+        void VerifyPatches(Type owner,int targetCount,int hookCount) {
         var targets=new HashSet<MethodInfo>();
         var hooks=0;
-        foreach(var method in Get(dll,"WotRServiceBar.Binding").GetMethods(BindingFlags.NonPublic|BindingFlags.Static)) {
+        foreach(var method in owner.GetMethods(BindingFlags.NonPublic|BindingFlags.Static)) {
             if (!method.CustomAttributes.Any(a=>a.AttributeType.Name=="HarmonyPatch")) continue;
             var info=merge.Invoke(null,new object[]{method});
             var mt=info.GetType().GetField("methodType");
@@ -62,7 +63,9 @@ class Smoke
             hooks++;
             Console.WriteLine("Resolved "+method.Name+" -> "+target.DeclaringType.Name+"."+target.Name);
         }
-        Assert(targets.Count==9 && hooks==10,"Wrong number of patch targets");
+        Assert(targets.Count==targetCount && hooks==hookCount,"Wrong number of patch targets");
+        }
+        VerifyPatches(Get(dll,"WotRServiceBar.Binding"),11,12);
         var full="Kingmaker.UI.MVVM._VM.ServiceWindows.";
         Type window=Get(game,full+"ServiceWindowsType");
         var routing=Get(dll,"WotRServiceBar.Routing");
@@ -94,14 +97,154 @@ class Smoke
             var dce=Assembly.LoadFrom(args[2]);
             var cotw=Assembly.LoadFrom(args[3]);
             var mech=Get(dce,"DCE.Modules.MechAscension.MechServiceWindowPatches");
-            Assert((int)Field(mech,"MechServiceWindowType")==51 && (string)Field(mech,"MenuTabObjectName")==native[51],"DCE tab mismatch");
+            Assert((string)Field(mech,"MenuTabObjectName")==native[51],"DCE tab mismatch");
+            Assert(!dce.GetReferencedAssemblies().Any(r=>r.Name=="WotRServiceBar"),"DCE has a hard dependency");
+            if(mech.GetMethod("Connect",flags)!=null) {
+                VerifyPatches(mech,8,10);
+                var connect=mech.GetMethod("Connect",flags);
+                Assert(connect.Invoke(null,new object[]{null})==null,"No framework");
+                Assert(connect.Invoke(null,new object[]{typeof(object)})==null,"Incompatible API");
+                Assert(connect.Invoke(null,new object[]{api})==null,"Framework not initialized");
+                Get(dll,"WotRServiceBar.Main").GetProperty("Ready",flags).SetValue(null,true);
+                var launcher=connect.Invoke(null,new object[]{api}) as Action;
+                Assert(launcher!=null,"DCE registration failed");
+                Assert(api.GetMethod("Find",flags).Invoke(null,new object[]{51})==null,"Legacy DCE still registered");
+                try { connect.Invoke(null,new object[]{api}); throw new Exception("DCE registered twice"); }
+                catch(TargetInvocationException ex) { Assert(ex.GetBaseException() is ArgumentException,"Duplicate handler"); }
+                Console.WriteLine("DCE optional handshake OK");
+                RunMenus(game,dll,dce,mech,launcher);
+            }
             Assert((string)Field(mech,"WindowObjectName")=="DCE_MechAugmentWindowPCView","DCE content");
             Assert(Get(dce,"DCE.Core.IconLoader").GetMethod("Load",new[]{typeof(string),typeof(string)})!=null,"DCE icon");
             var sphere=Get(cotw,"CallOfTheWild.Wrath.Prototype.SpheresUI");
-            Assert((int)Field(sphere,"SpheresWindowType")==52,"CotW tab mismatch");
+            Assert((int)Field(sphere,"SpheresWindowType") is 51 or 52,"CotW tab mismatch");
             Assert(Get(cotw,"CallOfTheWild.Wrath.Prototype.SphereCreation").GetField("iconBase",flags)!=null,"CotW icon");
             Console.WriteLine("Verified both archived mod DLLs.");
         }
         Console.WriteLine("Offline smoke OK");
+    }
+
+    // Only substitute the menu constructor (it calls Game.Instance). Use the actual
+    // game's entity and list types, and both built assemblies' registration hooks.
+    static void RunMenus(Assembly game, Assembly bar, Assembly dce, Type mech, Action launcher)
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Static;
+        const string ns="Kingmaker.UI.MVVM._VM.ServiceWindows.";
+        var model=Get(game,ns+"Menu.ServiceWindowsMenuVM");
+        var entity=Get(game,ns+"Menu.ServiceWindowsMenuEntityVM");
+        var id=entity.GetField("ServiceWindowsType");
+        var binding=Get(bar,"WotRServiceBar.Binding");
+        var settings=Activator.CreateInstance(Get(dce,"DCE.Settings"));
+        Get(dce,"DCE.Main").GetProperty("Settings").SetValue(null,settings);
+        var api=Get(bar,"WotRServiceBar.ServiceBar");
+        var module=((System.Collections.IEnumerable)api.GetProperty("Pages",flags).GetValue(null))
+            .Cast<object>().Single(m=>(string)m.GetType().GetField("Key",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(m)=="dce.mech");
+        int preferred=(int)module.GetType().GetField("Type",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(module);
+        object EnumId(int i)=>Enum.ToObject(id.FieldType,i);
+        int cases=0;
+        foreach(int sphere in new[]{0,51,52})
+        for(int mask=0;mask<32;mask++)
+        {
+            bool hosted=(mask&1)!=0, global=(mask&2)!=0, visual=(mask&4)!=0, collision=(mask&8)!=0, enabled=(mask&16)!=0;
+            var menu=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(model);
+            model.BaseType.GetField("m_Disposables",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(menu,new List<IDisposable>());
+            var ids=new List<int>{1,2,3,4,5,6,7,8};
+            if(!global) ids.Add(9);
+            if(sphere==51) ids.Add(51);
+            if(sphere==52) ids.Insert(ids.IndexOf(6)+1,52);
+            int preferredSlot=hosted ? preferred : 15100;
+            if(collision) ids.Add(preferredSlot);
+            if(visual) ids.Add(50);
+            var entries=(System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(entity));
+            foreach(int n in ids) entries.Add(Activator.CreateInstance(entity,EnumId(n)));
+            var existing=entries.Cast<object>().ToArray();
+            settings.GetType().GetField("EnableMechServiceTab").SetValue(settings,enabled);
+            mech.GetField("openHosted",flags).SetValue(null,hosted?launcher:null);
+            for(int pass=0;pass<2;++pass)
+            {
+                mech.GetMethod("AddStandalone",flags).Invoke(null,new[]{menu,entries});
+                if(hosted) binding.GetMethod("RegisterPages",flags).Invoke(null,new[]{menu,entries});
+            }
+            var added=entries.Cast<object>().Except(existing).ToList();
+            Assert(entries.Cast<object>().Where(existing.Contains).SequenceEqual(existing),"Changed foreign order");
+            Assert(entries.Cast<object>().Select(e=>(int)id.GetValue(e)).Distinct().Count()==entries.Count,"Duplicate allocation");
+            Assert(!visual || (int)id.GetValue(entries[entries.Count-1])==50,"Lost VA2 tail");
+            var groupField=model.GetField("SelectionGroup");
+            var group=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(groupField.FieldType);
+            var list=groupField.FieldType.GetField("EntitiesCollection");
+            list.SetValue(group,Activator.CreateInstance(list.FieldType,entries));
+            groupField.SetValue(menu,group);
+            object[] parameters={menu,EnumId(preferredSlot)};
+            bool result;
+            if(hosted)
+            {
+                binding.GetField("requested",flags).SetValue(null,module);
+                result=(bool)binding.GetMethod("ResolveRequest",flags).Invoke(null,parameters);
+                binding.GetField("requested",flags).SetValue(null,null);
+                Assert(!added.Any(e=>(int)id.GetValue(e)==15100),"Standalone leaked into hosted menu");
+            }
+            else
+            {
+                mech.GetField("opening",flags).SetValue(null,true);
+                result=(bool)mech.GetMethod("RouteRequest",flags).Invoke(null,parameters);
+                mech.GetField("opening",flags).SetValue(null,false);
+                Assert(added.Count==(enabled?1:0),"Standalone duplicates");
+            }
+            Assert(result==enabled,"Wrong enabled state");
+            if(enabled)
+            {
+                int actual=(int)parameters[1];
+                Assert(added.Count(e=>(int)id.GetValue(e)==actual)==1 && !ids.Contains(actual),"Wrong direct route");
+                Assert(collision==(actual!=preferredSlot),"Wrong reassignment");
+                var allocated=entries.Cast<object>().Select(e=>(int)id.GetValue(e)).ToArray();
+                var visible=allocated.Where(n=>n!=1 && n!=3).ToArray();
+                var names=new List<string>{"Inventory","Character","Mythic","Spellbook","Journal","Encyclopedia","Map"};
+                if(sphere==51) names.Add("Spheres");
+                if(sphere==52) names.Insert(4,"Spheres");
+                if(collision) names.Add("ThirdParty");
+                if(visual) names.Add("Map(Clone)");
+                string own=hosted?"WSB_Tab_"+preferred:"DCE_MechAugmentTab";
+                if(hosted)
+                {
+                    var custom=added.ToDictionary(a=>(int)id.GetValue(a),a=>(int)id.GetValue(a)==actual?own:"Example");
+                    names.AddRange(custom.Values);
+                    bool legacy=WotRServiceBar.Routing.LegacySphere(visible,names.ToArray());
+                    Assert(legacy==(sphere==51),"Legacy sphere detection");
+                    var order=WotRServiceBar.Routing.Order(visible,names.ToArray(),n=>
+                        legacy && n==51?"Spheres":custom.TryGetValue(n,out var name)?name:null);
+                    Assert(order!=null,"Incomplete menu plan");
+                    names=order.Select(i=>names[i]).ToList();
+                }
+                else
+                {
+                    var index=Get(dce,"DCE.Modules.MechAscension.MechMenuRoute").GetMethod("VisibleIndex",flags);
+                    if(global) names.Remove("Map");
+                    names.Insert((int)index.Invoke(null,new object[]{allocated,actual}),own);
+                }
+                Assert(names.Count==visible.Length && names.Distinct().Count()==visible.Length,"Missing or duplicate buttons");
+                Assert(names[Array.IndexOf(visible,6)]=="Spellbook" && names[Array.IndexOf(visible,actual)]==own,"Spellbook lost");
+                if(sphere!=0) Assert(names[Array.IndexOf(visible,sphere)]=="Spheres","Spheres lost");
+                if(visual) Assert(names.Last()=="Map(Clone)","VA2 moved");
+
+                // Exercise the actual full-screen routing when another page has the
+                // preferred ID. The hook may only claim the item it registered.
+                var vmType=Get(game,ns+"ServiceWindowsVM");
+                var vm=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(vmType);
+                var menuField=vmType.GetField("ServiceWindowsMenuVM");
+                menuField.SetValue(vm,Activator.CreateInstance(menuField.FieldType,menu));
+                var router=hosted ? binding : mech;
+                var screen=router.GetMethod("Screen",flags);
+                var mode=screen.GetParameters()[1].ParameterType.GetElementType();
+                foreach(int target in new[]{actual,6,51,52,actual,2,preferredSlot})
+                {
+                    router.GetMethod("BeforeShow",flags).Invoke(null,new[]{vm,EnumId(target)});
+                    object[] output={EnumId(target),Enum.Parse(mode,"Unknown")};
+                    screen.Invoke(null,output);
+                    Assert(output[1].ToString()==(target==actual?"SpellBook":"Unknown"),"Full-screen route leaked");
+                }
+            }
+            ++cases;
+        }
+        Console.WriteLine(cases+" registration and launcher scenarios OK");
     }
 }

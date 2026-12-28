@@ -13,6 +13,20 @@ namespace WotRServiceBar
             {51,"DCE_MechAugmentTab"}, {52,"Spheres"}
         };
 
+        internal static int Allocate(int preferred,IEnumerable<int> used,IEnumerable<int> reserved)
+        {
+            var occupied=new HashSet<int>(used);
+            if(!occupied.Contains(preferred)) return preferred;
+            occupied.UnionWith(reserved);
+            int next=preferred+1;
+            while(occupied.Contains(next)) ++next;
+            return next;
+        }
+
+        internal static bool LegacySphere(int[] ids,string[] buttons) =>
+            ids.Contains(51) && !ids.Contains(52) && buttons.Contains("Spheres") &&
+            !buttons.Contains("DCE_MechAugmentTab");
+
         // Reserve named views before consuming any unknown third-party entries.
         internal static int[] Order(int[] ids, string[] names, Func<int,string> custom)
         {

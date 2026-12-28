@@ -2,30 +2,30 @@
 
 [简体中文](README.md) | English
 
-[![Download v0.1.0](https://img.shields.io/badge/Download-v0.1.0-blue?style=for-the-badge)](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.1.0/WotRServiceBar-0.1.0.zip) [![All releases](https://img.shields.io/badge/GitHub-Releases-24292e?style=for-the-badge)](https://github.com/cccccjjjjoker/wotr-service-bar/releases)
+[![Download v0.2.0](https://img.shields.io/badge/Download-v0.2.0-blue?style=for-the-badge)](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.2.0/WotRServiceBar-0.2.0.zip) [![All releases](https://img.shields.io/badge/GitHub-Releases-24292e?style=for-the-badge)](https://github.com/cccccjjjjoker/wotr-service-bar/releases)
 
-[Release notes](https://github.com/cccccjjjjoker/wotr-service-bar/releases/tag/v0.1.0) · [Changelog](CHANGELOG.md) · [Developer guide (Chinese)](docs/development.md) · [Report an issue](https://github.com/cccccjjjjoker/wotr-service-bar/issues)
+[Release notes](https://github.com/cccccjjjjoker/wotr-service-bar/releases/tag/v0.2.0) · [Changelog](CHANGELOG.md) · [Developer guide (Chinese)](docs/development.md) · [Report an issue](https://github.com/cccccjjjjoker/wotr-service-bar/issues)
 
 **WotR Service Bar** gives mod tabs their own row in *Pathfinder: Wrath of the Righteous*. The original menu and close button stay on top. Each supported mod gets a single tab below, with its own subpages inside.
 
 > [!IMPORTANT]
-> **v0.1.0 is a prerelease for the PC mouse and keyboard UI.** It has passed offline checks and still needs in-game testing. The framework's settings are in Chinese. Existing tabs retain their providers’ labels.
+> **v0.2.0 is a test build for the PC mouse and keyboard UI.** It has passed offline checks and still needs in-game testing. The framework's settings are in Chinese. Existing tabs retain their providers’ labels.
 
 ## Installation
 
 1. Install [Unity Mod Manager](https://www.nexusmods.com/site/mods/21) 0.27.14 or later. Close the game.
-2. Download [WotRServiceBar-0.1.0.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.1.0/WotRServiceBar-0.1.0.zip) and drag it to UMM's Mods tab. For manual installs, place `Info.json` and `WotRServiceBar.dll` directly under `Mods/WotRServiceBar/`.
+2. Download [WotRServiceBar-0.2.0.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.2.0/WotRServiceBar-0.2.0.zip) and drag it to UMM's Mods tab. For manual installs, place `Info.json` and `WotRServiceBar.dll` directly under `Mods/WotRServiceBar/`.
 3. Enable a supported mod. Restart the game, check UMM with `Ctrl + F10`, then open your inventory. The framework and VA2 alone do not create a second row.
 
 ## Supported tabs
 
 | Provider | Checked build | Notes |
 | --- | --- | --- |
-| [Mechanical Augmentation Ascension](https://github.com/cccccjjjjoker/wotr-mechanical-augmentation-ascension) | DCE 0.6.1 | Enable both the augmentation module and its service tab. |
+| [Mechanical Augmentation Ascension](https://github.com/cccccjjjjoker/wotr-mechanical-augmentation-ascension) | DCE 0.6.2 | Enable both the augmentation module and its service tab. |
 | [CotW Spheres](https://github.com/sxl1216/CotW-Wrath) | 0.14.106 d557e23 **fix4-ui** | Keeps the P hotkey, spellbook entry and character eligibility rules. |
 | [Visual Adjustments 2](https://github.com/BarleyFlour/VisualAdjustments2) | 1.2.11.3 | Optional. The Visual tab joins an existing second row. VA2 uses the space for its own submenu while editing. Select a vanilla tab to return. |
 
-These are project links. Obtain the appropriate builds separately. Some earlier CotW builds use the same window ID as DCE. Check for **fix4-ui** before using both. The 0.14.106 version number alone does not identify the fix.
+DCE 0.6.2 uses this framework only when available. Both standalone and hosted modes avoid the window IDs used by CotW fix3-ui and fix4-ui. If using DCE 0.6.1 with an older CotW build, upgrade DCE first. The framework cannot split two existing mods that both own ID 51.
 
 ## Using the bar
 

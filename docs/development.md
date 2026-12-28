@@ -35,6 +35,19 @@ ServiceBar.Register("myMod.tools", () => "工具", page =>
 
 控件默认铺满父容器，用 Place 指定锚点和内边距。原生页签保留 OwlcatMultiButton 和原生 ViewModel。普通操作按钮复用可用的游戏贴图，缺失时使用深色底。正文沿用当前场景的 TMP 字体资源，不打包外部字体。运行包不分发游戏资源。
 
+## 可选接入
+
+机械飞升 0.6.2 通过 UMM 获取已启用的框架程序集，再反射调用以下方法。提供方只引用游戏与系统类型，便于在未安装框架时独立工作。
+
+```csharp
+public static Action RegisterHosted(string key, Func<string> title, Func<bool> enabled,
+    Action<RectTransform> refresh, Action<RectTransform> close, int order, Func<Sprite> emblem)
+```
+
+在首次服务菜单创建前或 CreateEntities 前置补丁中调用一次。成功时返回用于道具直达的委托，提供方应停用自己的菜单注册。框架不存在、尚未就绪或接口不可用时，提供方可走独立模式。refresh 在进入和切换队员时调用，使用传入的根节点按需创建页面。close 在离开时负责清理。不要为同一个页面同时订阅队友切换。
+
+dce.mech 沿用旧的排序键，注册成功时替换框架内置的 DCE 0.6.1 适配项。重复注册会抛出 ArgumentException。框架的 LoadAfter 允许先加载机械飞升，再在首个菜单创建时完成注册。
+
 ## 已有服务窗口
 
 ```csharp
@@ -45,11 +58,12 @@ ServiceBar.RegisterExisting("other.tools", 83, "OtherToolsTab", "OtherToolsPage"
 
 | 提供方 | 类型 | 按钮 | 页面 |
 | --- | --- | --- | --- |
+| CotW fix3-ui（无旧版 DCE 占位时） | 51 | Spheres | CotW_SpheresServicePage |
 | CotW fix4-ui | 52 | Spheres | CotW_SpheresServicePage |
 | DCE 0.6.1 | 51 | DCE_MechAugmentTab | DCE_MechAugmentWindowPCView |
 | VA2 兼容入口 | 50 | Map(Clone) | 保留 VA2 编辑器 |
 
-以上已内置，请勿重复注册。框架新页面共用一个内容宿主，每个页面有自己的原版选择器条目。会话内编号从 12000 分配，菜单已有同号项时跳过并记录。不要将会话编号写入存档。对接第三方自定义窗口时仍需协调编号。
+以上已内置，请勿重复注册。框架新页面共用一个内容宿主，每个页面有自己的原版选择器条目。会话内编号从 12000 分配，每次创建菜单都检查已占用编号，冲突时重新分配并按页面键解析直达请求。不要将会话编号写入存档。对接第三方自定义窗口时仍需协调编号。
 
 ## 离线构建和验证
 
