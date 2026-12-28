@@ -11,13 +11,6 @@ using UnityModManagerNet;
 
 namespace WotRServiceBar
 {
-    public sealed class Settings : UnityModManager.ModSettings
-    {
-        public bool Emblems = true;
-        public List<string> Order = new List<string>();
-        public override void Save(UnityModManager.ModEntry entry) => Save(this,entry);
-    }
-
     public static class Main
     {
         internal static Settings Config;
@@ -32,13 +25,14 @@ namespace WotRServiceBar
         {
             Entry = entry;
             Config = UnityModManager.ModSettings.Load<Settings>(entry) ?? new Settings();
-            if (Config.Order == null) Config.Order = new List<string>();
+            Config.Normalize();
             var harmony = new Harmony(entry.Info.Id);
             try
             {
                 harmony.PatchAll(typeof(Main).Assembly);
-                entry.OnSaveGUI = e => Config.Save(e);
-                entry.Logger.Log("Service Bar 0.2.0 ready (PC).");
+                entry.OnGUI = Options.Draw;
+                entry.OnSaveGUI = Options.Apply;
+                entry.Logger.Log("Service Bar 0.3.1 ready (PC).");
                 Ready=true;
                 return true;
             }
@@ -64,7 +58,6 @@ namespace WotRServiceBar
     {
         internal string Key, Button, Content;
         internal int Type, Order;
-        internal Func<Sprite> Emblem;
         internal Func<string> Title;
         internal Action<Page> Build;
         internal Func<bool> Enabled;
@@ -91,20 +84,16 @@ namespace WotRServiceBar
         internal static readonly Module OldSpheres;
         static ServiceBar()
         {
-            RegisterExisting("cotw.spheres",52,"Spheres","CotW_SpheresServicePage",20, () =>
-                Type.GetType("CallOfTheWild.Wrath.Prototype.SphereCreation, CallOfTheWild.Wrath.Prototype")?
-                    .GetField("iconBase",System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)?
-                    .GetValue(null) as Sprite);
+            RegisterExisting("cotw.spheres",52,"Spheres","CotW_SpheresServicePage",20);
             OldSpheres=Find(52).ForMenu(51);
-            RegisterExisting("dce.mech",51,"DCE_MechAugmentTab","DCE_MechAugmentWindowPCView",30,() =>
-                Type.GetType("DCE.Core.IconLoader, DCE")?.GetMethod("Load",new[]{typeof(string),typeof(string)})?
-                    .Invoke(null,new object[]{"implant_system",null}) as Sprite);
+            RegisterExisting("dce.mech",51,"DCE_MechAugmentTab","DCE_MechAugmentWindowPCView",30);
         }
 
+        // Keep the public emblem parameters for binary compatibility. The bar never invokes them.
         // Register once on the Unity thread, before opening the menu. Keys, not numbers, are persistent.
         public static void Register(string key, Func<string> title, Action<Page> build, int order=100, Func<Sprite> emblem=null)
         {
-            RegisterPage(key,title,build,order,emblem,null,false);
+            RegisterPage(key,title,build,order,null,false);
         }
 
         // The signature is intentionally limited to BCL and Unity types. Optional providers
@@ -118,12 +107,12 @@ namespace WotRServiceBar
             {
                 page.Refresh=()=>refresh(page.Root);
                 page.Closed=()=>close?.Invoke(page.Root);
-            },order,emblem,enabled,true);
+            },order,enabled,true);
             return ()=>Binding.Request(module,null);
         }
 
         private static Module RegisterPage(string key, Func<string> title, Action<Page> build, int order,
-            Func<Sprite> emblem, Func<bool> enabled, bool hosted)
+            Func<bool> enabled, bool hosted)
         {
             var prior=Modules.Find(m=>m.Key==key);
             bool upgrade=hosted && key=="dce.mech" && prior!=null && prior.Type==51 &&
@@ -133,7 +122,7 @@ namespace WotRServiceBar
             while (Find(nextType) != null) ++nextType;
             int type = nextType++;
             var page=new Module { Key=key, Title=title, Build=build, Type=type, Order=order,
-                Enabled=enabled, Emblem=emblem, Button="WSB_Tab_"+type };
+                Enabled=enabled, Button="WSB_Tab_"+type };
             if(upgrade) Modules[Modules.IndexOf(prior)]=page;
             else Modules.Add(page);
             return page;
@@ -149,7 +138,7 @@ namespace WotRServiceBar
                 Routing.Native.Any(x=>x.Value==buttonName && x.Key!=windowType))
                 throw new ArgumentException("Invalid or duplicate window, button or content");
             Modules.Add(new Module { Key=key, Type=windowType, Button=buttonName, Content=contentName,
-                Order=order, Emblem=emblem });
+                Order=order });
         }
 
         public static bool Open(string key, ServiceWindowsVM windows)

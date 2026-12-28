@@ -39,6 +39,17 @@ class Smoke
         };
         var dll=Assembly.LoadFrom(args[1]);
         var game=Assembly.LoadFrom(Path.Combine(managed,"Assembly-CSharp.dll"));
+        VerifyState(game,dll);
+        if(args.Length>=6)
+        {
+            var va=Assembly.LoadFrom(args[5]);
+            var patch=Get(va,"VisualAdjustments2.ServiceWindowsVM_ShowWindow_Patch");
+            var editor=Get(va,"VisualAdjustments2.UI.ServiceWindowsPCViewModified");
+            Assert(patch.GetField("swPCView").FieldType==editor,"VA2 editor field");
+            Assert(patch.GetField("pcview").FieldType==editor.GetField("m_ServiceWindowMenuPcView").FieldType,"VA2 menu field");
+            Assert(!dll.GetReferencedAssemblies().Any(a=>a.Name=="VisualAdjustments2"),"VA2 hard dependency");
+            Console.WriteLine("VA2 optional editor and toolbar contracts OK");
+        }
         var merge=Get(harmony,"HarmonyLib.HarmonyMethodExtensions").GetMethod("GetMergedFromMethod");
         var original=Get(harmony,"HarmonyLib.PatchTools").GetMethod("GetOriginalMethod",BindingFlags.NonPublic|BindingFlags.Static);
         void VerifyPatches(Type owner,int targetCount,int hookCount) {
@@ -65,7 +76,7 @@ class Smoke
         }
         Assert(targets.Count==targetCount && hooks==hookCount,"Wrong number of patch targets");
         }
-        VerifyPatches(Get(dll,"WotRServiceBar.Binding"),11,12);
+        VerifyPatches(Get(dll,"WotRServiceBar.Binding"),11,15);
         var full="Kingmaker.UI.MVVM._VM.ServiceWindows.";
         Type window=Get(game,full+"ServiceWindowsType");
         var routing=Get(dll,"WotRServiceBar.Routing");
@@ -122,6 +133,65 @@ class Smoke
             Console.WriteLine("Verified both archived mod DLLs.");
         }
         Console.WriteLine("Offline smoke OK");
+    }
+
+    static void VerifyState(Assembly game,Assembly dll)
+    {
+        const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        var settings=Get(dll,"WotRServiceBar.Settings");
+        var serializer=new System.Xml.Serialization.XmlSerializer(settings);
+        var old=serializer.Deserialize(new StringReader("<Settings><Emblems>true</Emblems><Order><string>dce.mech</string></Order></Settings>"));
+        settings.GetMethod("Normalize",flags).Invoke(old,null);
+        Assert((int)settings.GetField("HeightPercent").GetValue(old)==92,"Migration height");
+        Assert(((List<string>)settings.GetField("Order").GetValue(old)).Single()=="dce.mech","Migration order");
+        var tab=settings.GetMethod("Get",flags).Invoke(old,new object[]{"va2.visual"});
+        tab.GetType().GetField("Alias").SetValue(tab,"My Visual");
+        tab.GetType().GetField("Hidden").SetValue(tab,true);
+        var writer=new StringWriter();
+        serializer.Serialize(writer,old);
+        var copy=serializer.Deserialize(new StringReader(writer.ToString()));
+        var saved=settings.GetMethod("Get",flags).Invoke(copy,new object[]{"va2.visual"});
+        Assert((bool)saved.GetType().GetField("Hidden").GetValue(saved) &&
+            (string)saved.GetType().GetField("Alias").GetValue(saved)=="My Visual","Settings round trip");
+        Console.WriteLine("Legacy order and UMM XML round trip OK");
+
+        const string ns="Kingmaker.UI.MVVM._VM.ServiceWindows.Menu.";
+        var menu=Get(game,ns+"ServiceWindowsMenuVM");
+        var item=Get(game,ns+"ServiceWindowsMenuEntityVM");
+        var id=item.GetField("ServiceWindowsType");
+        var elements=(System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(item));
+        foreach(int n in new[]{2,4,5,6,7,8,9,51,52,12000,50})
+            elements.Add(Activator.CreateInstance(item,Enum.ToObject(id.FieldType,n)));
+        var radio=Activator.CreateInstance(menu.GetField("SelectionGroup").FieldType,elements,null,true);
+        var binding=Get(dll,"WotRServiceBar.Binding");
+        var scope=Get(dll,"WotRServiceBar.Binding+SelectorState");
+        var collection=radio.GetType().GetField("EntitiesCollection");
+        var original=(System.Collections.IList)collection.GetValue(radio);
+        for(int pass=0;pass<3;pass++)
+        {
+            var state=Activator.CreateInstance(scope);
+            scope.GetMethod("IsolateVisual",flags).Invoke(state,new[]{radio});
+            var projected=(System.Collections.IList)collection.GetValue(radio);
+            projected.Add(elements[elements.Count-1]);
+            binding.GetMethod("RestoreList",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{null,state});
+            Assert(ReferenceEquals(original,collection.GetValue(radio)) && original.Count==11,"VA2 duplicate escaped");
+        }
+        Console.WriteLine("3 VA2 duplicate/rebind cycles OK");
+        var model=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(menu);
+        menu.GetField("m_EntitiesList",flags).SetValue(model,elements);
+        menu.GetField("m_SelectedEntity",flags).SetValue(model,radio.GetType().GetField("SelectedEntity").GetValue(radio));
+        foreach(int target in new[]{2,4,5,6,7,8,9,51,52,12000,50,9,50,2})
+        {
+            var entry=elements.Cast<object>().Single(e=>(int)id.GetValue(e)==target);
+            if(target>=50) item.GetMethod("SetSelectedFromView").Invoke(entry,new object[]{true});
+            else menu.GetMethod("SelectWindow").Invoke(model,new[]{Enum.ToObject(id.FieldType,target)});
+            foreach(var e in elements)
+            {
+                var state=item.GetField("IsSelected").GetValue(e);
+                Assert((bool)state.GetType().GetProperty("Value").GetValue(state)==(e==entry),"Radio selection "+target);
+            }
+        }
+        Console.WriteLine("14 native radio transitions OK");
     }
 
     // Only substitute the menu constructor (it calls Game.Instance). Use the actual

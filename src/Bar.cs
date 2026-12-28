@@ -2,18 +2,37 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Kingmaker.UI.MVVM._PCView.ServiceWindows.Menu;
+using Kingmaker.UI.MVVM._VM.ServiceWindows;
+using Kingmaker.UI.MVVM._VM.ServiceWindows.Menu;
+using Owlcat.Runtime.UI.Controls.Button;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using static WotRServiceBar.NativeUI;
 using Object = UnityEngine.Object;
+using Tab = Kingmaker.UI.MVVM._PCView.ServiceWindows.Menu.ServiceWindowsMenuEntityPCView;
 
 namespace WotRServiceBar
 {
-    // React to canvas changes only. There is no Update loop or scene-wide object search.
-    internal sealed class BarSize : MonoBehaviour
+    // Lives on the menu, outside the cloned Top. Keep one watcher across rebinds.
+    internal sealed class BarOwner : MonoBehaviour
     {
-        internal Action Resize;
-        void OnRectTransformDimensionsChange() => Resize?.Invoke();
+        internal Bar Current;
+        void OnRectTransformDimensionsChange() => Current?.Resize();
+        void OnDestroy() => Current?.Dispose();
+    }
+
+    // Give row two the overlap without changing the native draw order or
+    // clipping SelectedImage. The lower close icon also stays in its own hit area.
+    internal sealed class RowHitRegion : MonoBehaviour, ICanvasRaycastFilter
+    {
+        [NonSerialized] internal RectTransform Area;
+        [NonSerialized] internal bool Inside;
+        public bool IsRaycastLocationValid(Vector2 point,Camera camera)
+        {
+            return Area==null || !Area.gameObject.activeInHierarchy ||
+                RectTransformUtility.RectangleContainsScreenPoint(Area,point,camera)==Inside;
+        }
     }
 
     internal sealed class Bar : IDisposable
@@ -21,193 +40,317 @@ namespace WotRServiceBar
         sealed class Slot
         {
             internal Module Mod;
-            internal RectTransform Button, Cell, Badge;
-            internal int Index;
-            internal Vector2 Min,Max,Pivot,Size,Position;
-            internal Transform Back, Separator;
-            internal bool OldSeparator,OldBack;
+            internal Tab Source,View;
+            internal LayoutElement Element;
+            internal RectTransform Separator;
+            internal NativeFrame.Divider Divider;
+            internal TMP_Text Label;
+            internal string Original;
+            internal TabSetting Setting;
 
-            internal void Mount(RectTransform root)
+            internal void Mount(Tab template,RectTransform row)
             {
-                Cell=Box(root,Mod.Key);
-                Min=Button.anchorMin; Max=Button.anchorMax; Pivot=Button.pivot;
-                Size=Button.sizeDelta; Position=Button.anchoredPosition;
-                Back=Button.Find("DCE_VA2Row2Backdrop");
-                Separator=Button.Find("Separator");
-                if(Back!=null) { OldBack=Back.gameObject.activeSelf; Back.gameObject.SetActive(false); }
-                if(Separator!=null) OldSeparator=Separator.gameObject.activeSelf;
-                Button.SetParent(Cell,false);
-                Button.pivot=new Vector2(.5f,.5f);
-                Place(Button,0,0,1,1);
+                // Leave legacy anchors, offsets, ignoreLayout and backdrops on the
+                // hidden provider view. Only the entity is shared with its new view.
+                Source.gameObject.SetActive(false);
+                View=Object.Instantiate(template,row,false);
+                View.name=Mod.Button;
+                View.Bind((ServiceWindowsMenuEntityVM)Source.GetViewModel());
+                Element=View.GetComponent<LayoutElement>() ?? View.gameObject.AddComponent<LayoutElement>();
+                Element.ignoreLayout=false;
+                Element.layoutPriority=10;
+                Element.minHeight=Element.preferredHeight=0;
+                Element.flexibleHeight=1;
+                View.transform.localScale=Vector3.one;
+                View.RectTransform.anchoredPosition=Vector2.zero;
+                Separator=View.transform.Find("Separator") as RectTransform;
+                if(Separator!=null) Divider=new NativeFrame.Divider(Separator);
+                Label=View.transform.Find("Label")?.GetComponent<TMP_Text>();
+                Original=Source.transform.Find("Label")?.GetComponent<TMP_Text>()?.text;
+                if(string.IsNullOrWhiteSpace(Original)) Original=Label?.text;
+                if(Label!=null)
+                {
+                    Label.enableWordWrapping=false;
+                    Label.overflowMode=TextOverflowModes.Ellipsis;
+                    var bounds=Label.GetComponent<LayoutElement>() ?? Label.gameObject.AddComponent<LayoutElement>();
+                    bounds.minWidth=0;
+                    bounds.layoutPriority=10;
+                }
+                Setting=Main.Config.Get(Mod.Key);
+                Options.Remember(Mod,Original);
             }
 
-            internal void Layout(bool show,float width,float x,bool separator)
+            internal void Release()
             {
-                Cell.gameObject.SetActive(show);
-                if (!show) return;
-                Place(Cell,0,0,0,1,x,0,x+width,0);
-                if (Separator!=null) Separator.gameObject.SetActive(separator);
-                bool emblem=Main.Config.Emblems && width>=205 && Mod.Emblem!=null;
-                if (emblem && Badge==null)
-                {
-                    try
-                    {
-                        var sprite=Mod.Emblem();
-                        if(sprite!=null)
-                        {
-                            Badge=Box(Cell,"Emblem");
-                            var image=Paint(Badge,Color.white);
-                            image.sprite=sprite;
-                            image.preserveAspect=true;
-                        }
-                    }
-                    catch(Exception ex) { Main.Error(ex); }
-                }
-                if (Badge!=null)
-                {
-                    Badge.gameObject.SetActive(emblem);
-                    var dx=Mathf.Max(24,width*.5f-90);
-                    Place(Badge,0,.5f,0,.5f,dx-15,-15,dx+15,15);
-                }
-            }
-
-            internal void Restore(Transform top)
-            {
-                if (Button==null || Cell==null || Button.parent!=Cell) return;
-                Button.SetParent(top,false);
-                Button.SetSiblingIndex(Index);
-                Button.anchorMin=Min; Button.anchorMax=Max; Button.pivot=Pivot;
-                Button.sizeDelta=Size; Button.anchoredPosition=Position;
-                if(Back!=null) Back.gameObject.SetActive(OldBack);
-                if(Separator!=null) Separator.gameObject.SetActive(OldSeparator);
+                if(View!=null) View.Unbind();
+                if(Source!=null && Source.IsBinded) Source.gameObject.SetActive(true);
             }
         }
 
-        readonly RectTransform top,windows;
-        readonly Transform menu;
-        readonly List<Slot> tabs=new List<Slot>();
+        readonly RectTransform top,windows,menu;
+        readonly ServiceWindowsMenuVM vm;
+        readonly List<Slot> tabs=new List<Slot>(),visible=new List<Slot>();
+        readonly List<RectTransform> vanilla=new List<RectTransform>();
         readonly Dictionary<RectTransform,Vector2> shifts=new Dictionary<RectTransform,Vector2>();
         readonly Dictionary<int,Page> pages=new Dictionary<int,Page>();
         readonly NativeUI ui;
-        RectTransform row,options,host,previous,next;
-        BarSize watcher;
+        RectTransform dock,row,host,frame,shadow,previous,next,inventory;
+        RowHitRegion upperHits;
+        HorizontalLayoutGroup layout;
+        ContentSizeFitter fitter;
+        BarOwner owner;
+        VisualRow visual;
+        Transform lastSeparator;
+        bool originalSeparator,busy,disposed,takeover;
         Page active;
-        int selected,menuIndex,first,capacity;
-        bool busy,disposed;
-        float height;
-        internal Bar(RectTransform top)
+        int selected,lastNative,first,menuIndex;
+        float extraHeight;
+        Routing.Plan plan;
+
+        internal Bar(RectTransform top,ServiceWindowsMenuVM vm)
         {
             this.top=top;
-            menu=top.parent;
+            this.vm=vm;
+            menu=(RectTransform)top.parent;
             windows=(RectTransform)menu.parent;
+            menuIndex=menu.GetSiblingIndex();
             ui=new NativeUI(top);
         }
 
         internal bool Mount()
         {
+            var template=top.Find("Inventory")?.GetComponent<Tab>();
+            if(template==null) return false;
+            inventory=template.RectTransform;
             foreach(Transform child in top)
             {
-                var view=child.GetComponent<ServiceWindowsMenuEntityPCView>();
-                if (view==null || !child.gameObject.activeSelf) continue;
+                var view=child.GetComponent<Tab>();
+                if(view==null || !child.gameObject.activeSelf || !(view.GetViewModel() is ServiceWindowsMenuEntityVM item)) continue;
+                if(Routing.Vanilla((int)item.ServiceWindowsType)) vanilla.Add(view.RectTransform);
                 var mod=Binding.Resolve(view);
-                if (mod==null || (mod.Content!=null && windows.Find(mod.Content)==null)) continue;
-                if(tabs.Any(t=>t.Mod.Key==mod.Key || t.Mod.Type==mod.Type))
-                {
-                    Main.Entry.Logger.Warning("Duplicate service tab ignored: "+mod.Key);
-                    continue;
-                }
-                tabs.Add(new Slot { Mod=mod,Button=(RectTransform)child,Index=child.GetSiblingIndex() });
+                if(mod==null || (mod.Content!=null && windows.Find(mod.Content)==null)) continue;
+                if(tabs.Any(t=>t.Mod.Key==mod.Key || t.Mod.Type==mod.Type)) continue;
+                tabs.Add(new Slot { Mod=mod,Source=view });
             }
-            if (!tabs.Any(t=>t.Mod!=ServiceBar.Visual)) return false;
-            menuIndex=menu.GetSiblingIndex();
-            menu.SetAsLastSibling();
-            tabs.Sort((a,b)=>Compare(a.Mod,b.Mod));
-            row=Box(top,"WotR_ServiceBar",0,0,1,0);
-            row.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;
-            var source=top.GetComponent<Image>();
-            if (source==null || source.sprite==null) source=top.Find("Background")?.GetComponent<Image>();
-            if (source==null || source.sprite==null) source=menu.Find("Background")?.GetComponent<Image>();
-            if (source==null || source.sprite==null) source=menu.GetComponent<Image>();
-            Paint(row,new Color(.115f,.075f,.085f,1),null,true);
-            if (source!=null && source.sprite!=null)
-                Paint(Box(row,"Trim"),source.color,source);
-            var edge=new Color(.63f,.49f,.30f,.94f);
-            Place(Paint(Box(row,"UpperRule"),edge).rectTransform,0,1,1,1,0,-1,0,0);
-            Place(Paint(Box(row,"LowerRule"),edge).rectTransform,0,0,1,0,0,0,0,2);
-            foreach(var slot in tabs) slot.Mount(row);
-            top.Find("Close")?.SetAsLastSibling();
-            Place(ui.Text(row,"MOD",18,true).rectTransform,0,0,0,1,0,0,70,0);
-            var settings=ui.ActionButton(row,"设置",ToggleOptions,18);
-            Place((RectTransform)settings.transform,1,0,1,1,-74,6,-6,-6);
-            previous=(RectTransform)ui.ActionButton(row,"‹",()=>Move(-1),24).transform;
-            next=(RectTransform)ui.ActionButton(row,"›",()=>Move(1),24).transform;
-            Place(previous,0,0,0,1,72,5,112,-5);
-            Place(next,1,0,1,1,-120,5,-80,-5);
-            LayoutRebuilder.ForceRebuildLayoutImmediate(top);
-            watcher=row.gameObject.AddComponent<BarSize>();
-            watcher.Resize=Resize;
-            Resize();
-            var summary=string.Join(", ",tabs.Select(t=>t.Mod.Key));
-            if (lastSummary!=summary)
+            if(tabs.Count==0) return false;
+            owner=menu.GetComponent<BarOwner>() ?? menu.gameObject.AddComponent<BarOwner>();
+            menu.SetSiblingIndex(windows.childCount-1);
+            dock=Box(menu,"WotR_ServiceBar");
+            dock.gameObject.SetActive(false);
+            dock.SetAsFirstSibling();
+            // Inactive staging prevents the copied provider controls from receiving input
+            // or running Awake. Top itself retains its native HorizontalLayoutGroupWorkaround.
+            row=Object.Instantiate(top,dock,false);
+            row.name="SecondRow";
+            foreach(Transform child in row)
             {
-                Main.Entry.Logger.Log("Second row: "+summary);
-                lastSummary=summary;
+                child.gameObject.SetActive(false);
+                Object.Destroy(child.gameObject);
             }
+            var selector=row.GetComponent<ServiceWindowMenuSelectorPCView>();
+            if(selector!=null) { selector.enabled=false; Object.Destroy(selector); }
+            foreach(var mask in row.GetComponents<Mask>()) { mask.enabled=false; Object.Destroy(mask); }
+            foreach(var mask in row.GetComponents<RectMask2D>()) { mask.enabled=false; Object.Destroy(mask); }
+            layout=row.GetComponent<HorizontalLayoutGroup>() ?? row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.childAlignment=TextAnchor.MiddleCenter;
+            layout.childControlWidth=layout.childControlHeight=layout.childForceExpandHeight=true;
+            layout.spacing=0;
+            fitter=row.GetComponent<ContentSizeFitter>() ?? row.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit=ContentSizeFitter.FitMode.Unconstrained;
+            frame=NativeFrame.Create(row,windows,top);
+            upperHits=top.GetComponent<RowHitRegion>() ?? top.gameObject.AddComponent<RowHitRegion>();
+            shadow=NativeFrame.Shadow(row,template.GetComponent<Image>());
+            foreach(var tab in tabs) tab.Mount(template,row);
+            lastSeparator=vanilla.LastOrDefault()?.Find("Separator");
+            if(lastSeparator!=null && top.Cast<Transform>().LastOrDefault(t=>t.gameObject.activeSelf && t.GetComponent<Tab>()!=null)==lastSeparator.parent)
+            {
+                originalSeparator=lastSeparator.gameObject.activeSelf;
+                lastSeparator.gameObject.SetActive(false);
+            }
+            else lastSeparator=null;
+            LayoutRebuilder.ForceRebuildLayoutImmediate(top);
+            if(tabs.Any(t=>t.Mod==ServiceBar.Visual)) visual=VisualRow.Find(windows,top,Back);
+            Configure();
+            owner.Current=this;
+            Options.Changed+=Configure;
             return true;
         }
-        static string lastSummary;
 
-        static int Compare(Module a,Module b)
+        void Configure()
         {
-            int c=a.Rank.CompareTo(b.Rank);
-            if(c==0) c=a.Order.CompareTo(b.Order);
-            return c==0 ? string.CompareOrdinal(a.Key,b.Key) : c;
+            if(disposed || row==null) return;
+            tabs.Sort((a,b)=>
+            {
+                int c=a.Mod.Rank.CompareTo(b.Mod.Rank);
+                if(c==0) c=a.Mod.Order.CompareTo(b.Mod.Order);
+                return c!=0 ? c : string.CompareOrdinal(a.Mod.Key,b.Mod.Key);
+            });
+            visible.Clear();
+            int index=frame.GetSiblingIndex()+1;
+            foreach(var tab in tabs)
+            {
+                // Only configuration changes ordering. Selection never moves a button.
+                tab.View.transform.SetSiblingIndex(index++);
+                if(tab.Label!=null) tab.Label.text=Routing.Caption(tab.Mod.Key,tab.Original,tab.Setting.Alias,Options.Chinese);
+                if(!tab.Setting.Hidden) visible.Add(tab);
+                else tab.View.gameObject.SetActive(false);
+            }
+            Resize();
         }
 
-        void Resize()
+        float Center()
         {
-            if(disposed || busy || row==null) return;
+            if(Main.Config.AlignToTabs && vanilla.Count!=0)
+            {
+                var left=vanilla[0];
+                var right=vanilla[vanilla.Count-1];
+                return (dock.InverseTransformPoint(left.TransformPoint(left.rect.min)).x+
+                    dock.InverseTransformPoint(right.TransformPoint(right.rect.max)).x)*.5f;
+            }
+            var canvas=top.GetComponentInParent<Canvas>()?.rootCanvas;
+            var root=canvas!=null ? canvas.transform as RectTransform : null;
+            return root==null ? 0 : dock.InverseTransformPoint(root.TransformPoint(root.rect.center)).x;
+        }
+
+        internal void Resize()
+        {
+            if(disposed || busy || row==null || top==null || inventory==null || top.rect.width<=0 || top.rect.height<=0) return;
             busy=true;
             try
             {
-                height=Mathf.Clamp(top.rect.height,44,64);
-                Place(row,0,0,1,0,0,-height,0,0);
-                capacity=Routing.Capacity(Mathf.Max(320,top.rect.width),tabs.Count);
-                Reveal();
-                Layout();
+                var canvas=top.GetComponentInParent<Canvas>()?.rootCanvas;
+                var geometry=new Routing.RowGeometry(top.rect.height,Main.Config.HeightPercent,
+                    canvas!=null ? canvas.scaleFactor : 1f);
+                extraHeight=geometry.Extra;
+                dock.anchorMin=dock.anchorMax=new Vector2(.5f,.5f);
+                dock.pivot=new Vector2(.5f,1);
+                dock.sizeDelta=new Vector2(top.rect.width,geometry.Height);
+                dock.localPosition=menu.InverseTransformPoint(top.TransformPoint(
+                    new Vector3(top.rect.center.x,top.rect.yMax-geometry.Drop,0)));
+                visual?.Align(dock);
+                dock.gameObject.SetActive(!takeover && visible.Count>0);
+                visual?.Visible(takeover);
+                upperHits.Area=takeover ? visual.Sub : row;
+                if(visible.Count!=0)
+                {
+                    plan=new Routing.Plan(dock.rect.width,inventory.rect.width,visible.Count,Main.Config.Layout);
+                    int index=visible.FindIndex(t=>t.Mod.Type==selected);
+                    first=Math.Max(0,index)/plan.Capacity*plan.Capacity;
+                    Layout();
+                }
                 ReserveSpace();
             }
             catch(Exception ex) { Main.Error(ex); }
             finally { busy=false; }
         }
 
-        void Reveal()
+        RectTransform Arrow(int direction)
         {
-            int index=tabs.FindIndex(s=>s.Mod.Type==selected);
-            first=index<0 ? 0 : index/capacity*capacity;
-        }
-
-        void Move(int direction)
-        {
-            first=Mathf.Clamp(first+direction*capacity,0,(tabs.Count-1)/capacity*capacity);
-            Layout();
+            var button=Object.Instantiate(inventory,row,false);
+            button.name=direction<0 ? "Previous" : "Next";
+            NativeFrame.Ignore(button);
+            Object.Destroy(button.GetComponent<Tab>());
+            var inner=button.GetComponent<HorizontalLayoutGroup>();
+            if(inner!=null) inner.padding=new RectOffset();
+            button.Find("Separator")?.gameObject.SetActive(false);
+            var selectedImage=button.Find("SelectedImage");
+            if(selectedImage!=null)
+            {
+                selectedImage.gameObject.SetActive(false);
+                var graphic=selectedImage.GetComponent<Graphic>();
+                if(graphic!=null) graphic.enabled=false;
+            }
+            var label=button.Find("Label")?.GetComponent<TMP_Text>() ??
+                button.GetComponentInChildren<TMP_Text>(true);
+            var control=button.GetComponent<OwlcatMultiButton>();
+            string text=direction<0 ? "‹" : "›";
+            void Move()
+            {
+                if(disposed || plan.Capacity==0 || visible.Count==0) return;
+                first=Mathf.Clamp(first+direction*plan.Capacity,0,(visible.Count-1)/plan.Capacity*plan.Capacity);
+                Layout();
+            }
+            if(label==null || control==null)
+            {
+                button.gameObject.SetActive(false);
+                Object.Destroy(button.gameObject);
+                var fallback=Box(row,direction<0 ? "Previous" : "Next");
+                NativeFrame.Ignore(fallback);
+                var hit=Paint(fallback,Color.clear,null,true);
+                var click=fallback.gameObject.AddComponent<Button>();
+                click.targetGraphic=hit;
+                click.onClick.AddListener(Move);
+                var source=top.GetComponentInChildren<TMP_Text>(true);
+                if(source!=null)
+                {
+                    var caption=Object.Instantiate(source,fallback,false);
+                    caption.text=text;
+                    caption.raycastTarget=false;
+                    Place(caption.rectTransform,0,0,1,1);
+                }
+                return fallback;
+            }
+            label.text=text;
+            control.SetActiveLayer("Normal");
+            control.OnLeftClick.RemoveAllListeners();
+            control.OnLeftClick.AddListener(Move);
+            return button;
         }
 
         void Layout()
         {
-            bool paging=capacity<tabs.Count;
-            previous.gameObject.SetActive(paging);
-            next.gameObject.SetActive(paging);
-            previous.GetComponent<Button>().interactable=first>0;
-            next.GetComponent<Button>().interactable=first+capacity<tabs.Count;
-            float margin=paging ? 124 : 76;
-            int count=Math.Min(capacity,tabs.Count-first);
-            float width=(Mathf.Max(320,top.rect.width)-margin*2)/count;
-            for(int i=0;i<tabs.Count;i++)
+            int count=Math.Min(plan.Capacity,visible.Count-first);
+            float span=plan.Inset*2+plan.Width*count;
+            float room=Mathf.Max(0,(dock.rect.width-span)*.5f);
+            float center=plan.Equal ? 0 : Mathf.Clamp(Center(),-room,room);
+            fitter.horizontalFit=plan.Hanging ? ContentSizeFitter.FitMode.PreferredSize : ContentSizeFitter.FitMode.Unconstrained;
+            if(plan.Hanging) Place(row,.5f,0,.5f,1,center-span*.5f,0,center+span*.5f,0);
+            else Place(row,0,0,1,1);
+            int offset=plan.Hanging ? 0 : Mathf.RoundToInt(center);
+            layout.padding=new RectOffset(plan.Inset+offset,plan.Inset-offset,0,0);
+            layout.childForceExpandWidth=plan.Equal;
+            shadow.gameObject.SetActive(plan.Hanging);
+            for(int i=0;i<visible.Count;i++)
             {
-                int col=i-first;
-                tabs[i].Layout(col>=0 && col<count,width,margin+width*col,col<count-1);
+                var tab=visible[i];
+                bool show=i>=first && i<first+count;
+                tab.View.gameObject.SetActive(show);
+                if(!show) continue;
+                tab.Element.minWidth=tab.Element.preferredWidth=plan.Equal ? 0 : plan.Width;
+                tab.Element.flexibleWidth=plan.Equal ? 1 : 0;
+                if(tab.Separator!=null)
+                {
+                    tab.Divider.Fit(dock.rect.height);
+                    tab.Separator.gameObject.SetActive(i<first+count-1);
+                }
             }
+            if(plan.Paging && previous==null) { previous=Arrow(-1); next=Arrow(1); }
+            if(previous==null) return;
+            previous.gameObject.SetActive(plan.Paging && first>0);
+            next.gameObject.SetActive(plan.Paging && first+count<visible.Count);
+            float width=Mathf.Min(54,plan.Inset*.48f);
+            Place(previous,0,0,0,1,plan.Inset-width,0,plan.Inset,0);
+            Place(next,1,0,1,1,-plan.Inset,0,width-plan.Inset,0);
+        }
+
+        internal Action Scope() => disposed ? null : visual?.EnterScope();
+        internal bool Visible => !disposed && menu!=null && menu.gameObject.activeInHierarchy;
+        internal bool Disposed => disposed;
+
+        void Back()
+        {
+            if(disposed || !takeover || selected!=50 || vm.SelectionGroup?.SelectedEntity.Value?.ServiceWindowsType!=(ServiceWindowsType)50) return;
+            bool Available(int id) => vm.SelectionGroup.EntitiesCollection.Any(i=>
+                i!=null && (int)i.ServiceWindowsType==id && i.IsAvailable.Value);
+            int target=Routing.ReturnTarget(lastNative,Available);
+            if(Available(target)) vm.SelectWindow((ServiceWindowsType)target);
+        }
+
+        internal void Leaving()
+        {
+            HidePage();
+            takeover=false;
+            visual?.Visible(false);
         }
 
         // Modify only the upper offset, leaving the lower party bar and native anchors alone.
@@ -215,16 +358,24 @@ namespace WotRServiceBar
         void ReserveSpace()
         {
             UndoShifts();
+            bool reserve=takeover || visible.Count>0;
             float full=windows.rect.height;
             if(full<200) return;
             float bottom=windows.rect.yMax-windows.InverseTransformPoint(top.TransformPoint(
-                new Vector3(0,top.rect.yMin,0))).y + height;
-            if(bottom<height || bottom>full*.35f) bottom=height*2;
+                new Vector3(0,top.rect.yMin,0))).y;
+            if(bottom<0 || bottom>full*.35f) bottom=top.rect.height;
+            if(reserve) bottom+=extraHeight;
+            if(reserve) ShiftPages(full,bottom);
+            if(host!=null) Place(host,0,0,1,1,48,150,-48,-bottom-14);
+        }
+
+        void ShiftPages(float full,float bottom)
+        {
             foreach(Transform child in windows)
             {
                 if (!(child is RectTransform rt) || child==menu) continue;
                 var adapter=tabs.Find(s=>s.Mod.Content==child.name);
-                float delta=height;
+                float delta=extraHeight;
                 if (adapter!=null)
                 {
                     if(adapter.Mod.Key=="dce.mech") delta=Mathf.Max(0,bottom+8-106);
@@ -235,7 +386,6 @@ namespace WotRServiceBar
                 shifts[rt]=new Vector2(rt.offsetMax.y,rt.offsetMax.y-delta);
                 rt.offsetMax-=Vector2.up*delta;
             }
-            if(host!=null) Place(host,0,0,1,1,48,150,-48,-bottom-14);
         }
 
         static bool IsGamePage(Transform child)
@@ -273,16 +423,13 @@ namespace WotRServiceBar
 
         internal void Select(int type)
         {
+            if(disposed || windows==null) return;
             if(active!=null && selected!=type) HidePage();
             HideOtherRoots(type);
             selected=type;
-            CloseOptions();
-            // VA2 supplies its own toolbar in precisely this space while its editor is open.
-            bool visual=type==50 && tabs.Any(t=>t.Mod==ServiceBar.Visual);
-            row.gameObject.SetActive(!visual);
-            if(visual) return;
-            Reveal();
-            Layout();
+            if(Routing.Vanilla(type)) lastNative=type;
+            takeover=Routing.TakeOver(type,visual?.Bound);
+            Resize();
             var mod=tabs.Find(t=>t.Mod.Type==type)?.Mod;
             if (mod?.Build==null) return;
             if (host==null)
@@ -337,76 +484,21 @@ namespace WotRServiceBar
             finally { if(page.Root!=null) page.Root.gameObject.SetActive(false); }
         }
 
-        void ToggleOptions()
-        {
-            if(options!=null) { CloseOptions(); return; }
-            options=Box(row,"Settings");
-            float h=Mathf.Min(126+tabs.Count*48,Mathf.Max(190,windows.rect.height-280));
-            Place(options,1,0,1,0,-342,-h,-6,0);
-            Paint(options,new Color(.13f,.09f,.11f,.99f),null,true);
-            Place(ui.Text(options,"扩展菜单栏",22,true).rectTransform,0,1,1,1,0,-45,0,-4);
-            var list=ui.List(options);
-            Place((RectTransform)list.transform,0,0,1,1,10,62,-10,-47);
-            for(int i=0;i<tabs.Count;i++)
-            {
-                int index=i;
-                var item=Row(list);
-                string title=tabs[i].Button.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
-                Place(ui.Text(item,title??tabs[i].Mod.Key,19,true).rectTransform,0,0,.54f,1);
-                var up=ui.ActionButton(item,"上移",()=>Swap(index,index-1),17);
-                var down=ui.ActionButton(item,"下移",()=>Swap(index,index+1),17);
-                up.interactable=i>0;
-                down.interactable=i+1<tabs.Count;
-                Place((RectTransform)up.transform,.55f,0,.76f,1);
-                Place((RectTransform)down.transform,.78f,0,.99f,1);
-            }
-            Place((RectTransform)ui.ActionButton(options,Main.Config.Emblems?"隐藏徽记":"显示徽记",()=>
-            {
-                Main.Config.Emblems=!Main.Config.Emblems;
-                Save();
-            }).transform,0,0,.50f,0,10,10,-4,52);
-            Place((RectTransform)ui.ActionButton(options,"完成",CloseOptions).transform,.50f,0,1,0,4,10,-10,52);
-        }
-
-        void Swap(int i,int j)
-        {
-            var tmp=tabs[i]; tabs[i]=tabs[j]; tabs[j]=tmp;
-            var keys=tabs.Select(t=>t.Mod.Key).ToList();
-            Main.Config.Order=keys.Concat(Main.Config.Order.Except(keys)).ToList();
-            Save();
-        }
-
-        void Save()
-        {
-            CloseOptions();
-            Reveal();
-            Layout();
-            ToggleOptions();
-            try { Main.Config.Save(Main.Entry); } catch(Exception ex) { Main.Error(ex); }
-        }
-
-        void CloseOptions()
-        {
-            if(options==null) return;
-            options.gameObject.SetActive(false);
-            Object.Destroy(options.gameObject);
-            options=null;
-        }
-
         public void Dispose()
         {
             if(disposed) return;
             disposed=true;
-            if(watcher!=null) watcher.Resize=null;
+            Options.Changed-=Configure;
+            if(owner!=null && owner.Current==this) owner.Current=null;
             HidePage();
             HideOtherRoots(0);
             UndoShifts();
-            if(top!=null)
-            {
-                foreach(var slot in tabs.OrderBy(t=>t.Index)) slot.Restore(top);
-                if(menu!=null) menu.SetSiblingIndex(menuIndex);
-            }
-            foreach(var obj in new[]{row,host})
+            if(upperHits!=null) upperHits.Area=null;
+            visual?.Dispose();
+            if(lastSeparator!=null) lastSeparator.gameObject.SetActive(originalSeparator);
+            foreach(var tab in tabs) tab.Release();
+            if(menu!=null) menu.SetSiblingIndex(menuIndex);
+            foreach(var obj in new[]{dock,host})
                 if(obj!=null) { obj.gameObject.SetActive(false); Object.Destroy(obj.gameObject); }
         }
     }

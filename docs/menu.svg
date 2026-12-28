@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="178" viewBox="0 0 1120 178" role="img" aria-labelledby="title">
   <title id="title">原版标签、模组入口与魔域子页布局示意</title>
   <defs>
-    <linearGradient id="iron" x2="0" y2="1"><stop stop-color="#4b3530"/><stop offset="0.5" stop-color="#302226"/><stop offset="1" stop-color="#1e171a"/></linearGradient>
+    <linearGradient id="iron" x2="0" y2="1"><stop stop-color="#4d2a20"/><stop offset="0.5" stop-color="#411d18"/><stop offset="1" stop-color="#26100e"/></linearGradient>
     <linearGradient id="paper" x2="0" y2="1"><stop stop-color="#d6bd99"/><stop offset="0.22" stop-color="#f6ecd9"/><stop offset="1" stop-color="#ead9b7"/></linearGradient>
     <radialGradient id="purple"><stop stop-color="#935278"/><stop offset="1" stop-color="#482639"/></radialGradient>
   </defs>
   <g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="21" text-anchor="middle" fill="#f5dfbb">
     <rect width="1120" height="178" fill="url(#paper)"/>
     <rect width="1120" height="50" fill="url(#iron)"/>
-    <rect y="50" width="1120" height="60" fill="url(#iron)"/>
-    <path fill="none" stroke="#c2a06e" d="M0 2H1120M0 48H1120M0 52H1120M0 108H1120M76 55V105M1044 55V105M152 5V45M304 5V45M456 5V45M608 5V45M760 5V45M912 5V45M1064 5V45"/>
+    <rect x="302" y="48" width="516" height="46" fill="url(#iron)"/>
+    <path fill="none" stroke="#c2a06e" d="M0 2H1120M0 48H1120M302 48V94H818V48M484 48V94M636 48V94M152 5V45M304 5V45M456 5V45M608 5V45M760 5V45M912 5V45M1064 5V45"/>
     <text x="76" y="33">物品栏</text>
     <text x="228" y="33">角色</text>
     <text x="380" y="33">神话道途</text>
@@ -19,13 +19,11 @@
     <text x="988" y="33">地图</text>
     <circle cx="1092" cy="25" r="18" fill="none" stroke="#c2a06e"/>
     <path d="M1084 17l16 16m0-16l-16 16" stroke="#c2a06e" stroke-width="2"/>
-    <text x="38" y="86" font-size="17">MOD</text>
-    <text x="238" y="88">外观调整</text>
-    <text x="882" y="88">义体改造</text>
-    <text x="1082" y="87" font-size="18">设置</text>
-    <path d="M394 53H726L713 80L726 107H394L407 80Z" fill="url(#purple)" stroke="#c2a06e" stroke-width="2"/>
-    <path d="M550 108l10-10 10 10-10 10Z" fill="#602c50" stroke="#c2a06e" stroke-width="2"/>
-    <text x="560" y="88" font-size="23" fill="#fff3df">魔域</text>
+    <text x="408" y="79">外观调整</text>
+    <text x="712" y="79">义体改造</text>
+    <path d="M476 48H644L632 71L644 94H476L488 71Z" fill="url(#purple)" stroke="#c2a06e" stroke-width="2"/>
+    <path d="M550 94l10-10 10 10-10 10Z" fill="#602c50" stroke="#c2a06e" stroke-width="2"/>
+    <text x="560" y="79" font-size="23" fill="#fff3df">魔域</text>
     <path stroke="#a08152" d="M63 145H285 M835 145H1057"/>
     <g font-size="18" fill="#54332a">
       <rect x="307" y="126" width="162" height="38" fill="#672d44" stroke="#98723d"/><text x="388" y="152" fill="#fff2da">总览与准备</text>

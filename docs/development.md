@@ -2,13 +2,13 @@
 
 [返回首页](../README.md) · [示例代码](../examples/Workshop.cs) · [组件实现](../src/NativeUI.cs)
 
-独立 UMM 框架。PC 服务菜单按 MOD 分组。面向两类接入方，已有窗口可以复用自己的按钮和生命周期，新页面可直接使用框架提供的容器和控件。
+独立 UMM 框架。PC 服务菜单按 MOD 分组。面向两类接入方，已有窗口可以保留原始选择实体和生命周期，新页面可直接使用框架提供的容器和控件。
 
 ## 新页面
 
 1. 在自己的 UMM 清单 Requirements 中加入 WotRServiceBar，编译时引用 WotRServiceBar.dll，设置 Private=false。发布时让玩家单独安装框架，不要在自己的包中内嵌第二份 DLL。
 2. 在 Unity 主线程、首次打开服务菜单前调用一次注册方法。完整示例见 examples/Workshop.cs。示例工程是接入示范库，默认不注册进正式包。
-3. key 采用稳定的 mod.page 格式。标题回调在菜单绑定时执行，可从当前语言表读取。order 越小越靠前，用户排序优先。emblem 可省略。
+3. key 采用稳定的 mod.page 格式。标题回调在菜单绑定时执行，可从当前语言表读取。order 越小越靠前，用户排序优先。emblem 参数保留以兼容既有程序集，框架不调用它。
 
 ```csharp
 using WotRServiceBar;
@@ -54,7 +54,7 @@ dce.mech 沿用旧的排序键，注册成功时替换框架内置的 DCE 0.6.1 
 ServiceBar.RegisterExisting("other.tools", 83, "OtherToolsTab", "OtherToolsPage", order: 60);
 ```
 
-示例编号只是占位值，接入前自行检查冲突。要求提供方已将对应的窗口类型和按钮注册给游戏选择器。按钮位于 ServiceWindowMenuPCView/Top 下，内容为 Background/Windows 下的独立节点。框架仅在按钮名、绑定类型及页面节点匹配时收纳。已有页面仍由原 MOD 负责开关、切换角色与存档。框架在菜单解绑时归还按钮，恢复锚点和上边距。
+示例编号只是占位值，接入前自行检查冲突。要求提供方已将对应的窗口类型和按钮注册给游戏选择器。按钮位于 ServiceWindowMenuPCView/Top 下，内容为 Background/Windows 下的独立节点。框架仅在按钮名、绑定类型及页面节点匹配时收纳。已有页面仍由原 MOD 负责开关、切换角色与存档。原按钮留在原位并隐藏。第二排克隆 Inventory 并绑定同一实体，解绑时清理克隆并恢复可见性和上边距。
 
 | 提供方 | 类型 | 按钮 | 页面 |
 | --- | --- | --- | --- |
@@ -76,4 +76,4 @@ dotnet build ./tests/Smoke.csproj
 dotnet ./tests/bin/Debug/net9.0/Smoke.dll $env:WOTR_GAME_PATH "$pwd/bin/Release/net481/WotRServiceBar.dll"
 ```
 
-可在最后一条命令后依次追加从包内提取的 DCE.dll、CallOfTheWild.Wrath.Prototype.dll 和 examples/bin/Release/net481/Workshop.dll 的绝对路径做集成契约检查。测试只解析 Harmony 声明与方法签名，不调用游戏入口。实际布局、第三方补丁执行顺序及引擎内输入仍需玩家验收。
+可在最后一条命令后依次追加从包内提取的 DCE.dll、CallOfTheWild.Wrath.Prototype.dll 和 examples/bin/Release/net481/Workshop.dll 的绝对路径做集成契约检查。再追加 VisualAdjustments2.dll 的绝对路径可核对 VA2 字段。测试验证 Harmony 目标签名、原版单选组、布局、注册与设置迁移，不调用游戏入口。实际布局、第三方补丁执行顺序及引擎内输入仍需玩家验收。

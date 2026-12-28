@@ -20,7 +20,17 @@ namespace WotRServiceBar
     [HarmonyPatch]
     internal static class Binding
     {
-        static readonly ConditionalWeakTable<ServiceWindowsMenuVM,Bar> Bars = new ConditionalWeakTable<ServiceWindowsMenuVM,Bar>();
+        static readonly ConditionalWeakTable<ServiceWindowsMenuVM,List<Bar>> Bars =
+            new ConditionalWeakTable<ServiceWindowsMenuVM,List<Bar>>();
+
+        // Multiple scene views may be bound to a menu while a map is changing.
+        // Only the visible owner may take over VA2 or open a hosted page.
+        static Bar Current(ServiceWindowsMenuVM menu)
+        {
+            if(menu==null || !Bars.TryGetValue(menu,out var bars)) return null;
+            return bars.Find(b=>b.Visible) ?? bars.Find(b=>!b.Disposed);
+        }
+
         static readonly ConditionalWeakTable<Item,Module> Created = new ConditionalWeakTable<Item,Module>();
         static readonly System.Reflection.MethodInfo Add = AccessTools.Method(typeof(ServiceWindowsMenuVM),"AddDisposable",new[]{typeof(IDisposable)});
         static Module requested;
@@ -72,6 +82,15 @@ namespace WotRServiceBar
         [HarmonyPatch(typeof(ServiceWindowsMenuVM),"CreateEntities")]
         static void RegisterPages(ServiceWindowsMenuVM __instance, List<Item> ___m_EntitiesList)
         {
+            // VA2 rebinds Last() in its selector postfix. Restore the tail if
+            // another provider appended a native entry after VA2.
+            int visual=___m_EntitiesList.FindIndex(e=>(int)e.ServiceWindowsType==50);
+            if(visual>=0 && visual<___m_EntitiesList.Count-1)
+            {
+                var item=___m_EntitiesList[visual];
+                ___m_EntitiesList.RemoveAt(visual);
+                ___m_EntitiesList.Add(item);
+            }
             foreach(var registration in ServiceBar.Pages.ToArray())
             {
                 try
@@ -101,11 +120,26 @@ namespace WotRServiceBar
             }
         }
 
+        sealed class SelectorState
+        {
+            internal List<Tab> Views;
+            internal SelectionGroupRadioVM<Item> Group;
+            internal UniRx.ReactiveCollection<Item> Original,Projection;
+
+            internal void IsolateVisual(SelectionGroupRadioVM<Item> group)
+            {
+                Group=group;
+                Original=group.EntitiesCollection;
+                Projection=new UniRx.ReactiveCollection<Item>(Original.ToList());
+                Group.EntitiesCollection=Projection;
+            }
+        }
+
         // Let DCE update its original list first. The game consumes exactly one view per
         // visible entity, so omit LocalMap on the world map and keep VA2 last.
         [HarmonyPrefix, HarmonyPriority(Priority.Last), HarmonyAfter("DCE.MechServiceWindow.BindMenu")]
         [HarmonyPatch(typeof(Selector),"BindViewImplementation")]
-        static void Align(Selector __instance, ref List<Tab> ___m_MenuEntities, out List<Tab> __state)
+        static void Align(Selector __instance, ref List<Tab> ___m_MenuEntities, out SelectorState __state)
         {
             __state=null;
             try
@@ -114,10 +148,10 @@ namespace WotRServiceBar
                 var top=__instance.transform;
                 var items=group.EntitiesCollection.Where(e=>e.ServiceWindowsType!=ServiceWindowsType.Equipment &&
                     e.ServiceWindowsType!=ServiceWindowsType.SmartItem).ToArray();
-                if (!items.Any(e=>Created.TryGetValue(e,out _) || ServiceBar.Find((int)e.ServiceWindowsType)!=null ||
+                if (!items.Any(e=>(int)e.ServiceWindowsType==50 || Created.TryGetValue(e,out _) || ServiceBar.Find((int)e.ServiceWindowsType)!=null ||
                     (int)e.ServiceWindowsType==51 && top.Find("Spheres")!=null)) return;
                 var views=___m_MenuEntities.Where(v=>v!=null).Distinct().ToList();
-                var template=top.Find("Spellbook")?.GetComponent<Tab>();
+                var template=top.Find("Inventory")?.GetComponent<Tab>();
                 var ids=items.Select(i=>(int)i.ServiceWindowsType).ToArray();
                 var names=new Dictionary<int,string>();
                 bool legacy=Routing.LegacySphere(ids,views.Select(v=>v.name).ToArray());
@@ -136,7 +170,6 @@ namespace WotRServiceBar
                         view=UnityEngine.Object.Instantiate(template,top,false);
                         view.name=name;
                         view.gameObject.SetActive(false);
-                        top.Find("Close")?.SetAsLastSibling();
                     }
                     if (view!=null && !views.Contains(view)) views.Add(view);
                 }
@@ -161,16 +194,30 @@ namespace WotRServiceBar
                     foreach(var other in views.Except(matched)) other.gameObject.SetActive(false);
                     views=matched;
                 }
-                __state=___m_MenuEntities;
+                __state=new SelectorState { Views=___m_MenuEntities };
+                if(ids.Contains(50) && top.Find("Map(Clone)")!=null)
+                {
+                    // VA2 appends Last() again in its selector postfix. Keep that
+                    // duplicate out of the live collection: RemoveAt on the real
+                    // group would dispose the very same entity. A rebind must
+                    // still consume exactly one view for each item.
+                    __state.IsolateVisual(group);
+                }
                 ___m_MenuEntities=views;
             }
             catch(Exception ex) { Main.Error(ex); }
         }
 
         [HarmonyFinalizer, HarmonyPatch(typeof(Selector),"BindViewImplementation")]
-        static void RestoreList(ref List<Tab> ___m_MenuEntities,List<Tab> __state)
+        static void RestoreList(ref List<Tab> ___m_MenuEntities,SelectorState __state)
         {
-            if (__state!=null) ___m_MenuEntities=__state;
+            if(__state==null) return;
+            ___m_MenuEntities=__state.Views;
+            if(__state.Group==null || __state.Projection==null) return;
+            __state.Group.EntitiesCollection=__state.Original;
+            foreach(var added in __state.Projection.Except(__state.Original).ToArray())
+                __state.Original.Add(added);
+            __state.Projection.Dispose();
         }
 
         // The parent binds after all selector postfixes (including DCE's VA2 layout).
@@ -183,9 +230,14 @@ namespace WotRServiceBar
             {
                 var top=__instance.transform.Find("Top") as RectTransform;
                 if (top==null) return;
-                bar=new Bar(top);
+                __instance.GetComponent<BarOwner>()?.Current?.Dispose();
+                bar=new Bar(top,vm);
                 if (!bar.Mount()) return;
-                Bars.Add(vm,bar);
+                var bars=Bars.GetOrCreateValue(vm);
+                bars.RemoveAll(b=>b.Disposed);
+                bars.Add(bar);
+                var selected=vm.SelectionGroup?.SelectedEntity.Value;
+                if(selected!=null) bar.Select((int)selected.ServiceWindowsType);
             }
             catch(Exception ex) { bar?.Dispose(); Main.Error(ex); }
         }
@@ -193,30 +245,55 @@ namespace WotRServiceBar
         [HarmonyPrefix, HarmonyPatch(typeof(ServiceWindowMenuPCView),"DestroyViewImplementation")]
         static void Detach(ServiceWindowMenuPCView __instance)
         {
-            if (!(__instance.GetViewModel() is ServiceWindowsMenuVM vm) || !Bars.TryGetValue(vm,out var bar)) return;
-            Bars.Remove(vm);
+            var bar=__instance.GetComponent<BarOwner>()?.Current;
+            if(bar==null) return;
+            if(__instance.GetViewModel() is ServiceWindowsMenuVM vm && Bars.TryGetValue(vm,out var bars))
+            {
+                bars.Remove(bar);
+                if(bars.Count==0) Bars.Remove(vm);
+            }
             try { bar.Dispose(); } catch(Exception ex) { Main.Error(ex); }
         }
 
-        [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyPatch(typeof(ServiceWindowsVM),"OnSelectWindow")]
+        [HarmonyPrefix,HarmonyPatch(typeof(ServiceWindowsVM),"OnSelectWindow")]
+        static void EnterVisual(ServiceWindowsVM __instance,ServiceWindowsType type,out Action __state)
+        {
+            __state=null;
+            var vm=__instance.ServiceWindowsMenuVM.Value;
+            if((int)type==50) __state=Current(vm)?.Scope();
+        }
+
+        [HarmonyFinalizer,HarmonyPatch(typeof(ServiceWindowsVM),"OnSelectWindow")]
+        static void RestoreVisual(Action __state) => __state?.Invoke();
+
+        [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyAfter("VisualAdjustments2")]
+        [HarmonyPatch(typeof(ServiceWindowsVM),"OnSelectWindow")]
         static void Selected(ServiceWindowsVM __instance)
         {
             var vm=__instance.ServiceWindowsMenuVM.Value;
-            if (vm==null || !Bars.TryGetValue(vm,out var bar)) return;
+            var bar=Current(vm);
+            if(bar==null) return;
             try { bar.Select((int)__instance.CurrentWindow); } catch(Exception ex) { Main.Error(ex); }
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(ServiceWindowsVM),"HideWindow")]
-        static void Hide(ServiceWindowsVM __instance)
+        static void Hide(ServiceWindowsVM __instance,ServiceWindowsType type,out Action __state)
         {
+            __state=null;
             var vm=__instance.ServiceWindowsMenuVM.Value;
-            if (vm!=null && Bars.TryGetValue(vm,out var bar)) bar.HidePage();
+            var bar=Current(vm);
+            if(bar==null) return;
+            if((int)type==50) __state=bar.Scope();
+            bar.Leaving();
         }
+
+        [HarmonyFinalizer,HarmonyPatch(typeof(ServiceWindowsVM),"HideWindow")]
+        static void RestoreHide(Action __state) => __state?.Invoke();
 
         [HarmonyPostfix,HarmonyPatch(typeof(ServiceWindowsMenuVM),"OnUnitChanged")]
         static void Unit(ServiceWindowsMenuVM __instance)
         {
-            if (Bars.TryGetValue(__instance,out var bar)) bar.Refresh();
+            Current(__instance)?.Refresh();
         }
 
         [HarmonyPrefix,HarmonyPatch(typeof(ServiceWindowsVM),"ShowWindow")]
