@@ -70,7 +70,7 @@ namespace WotRServiceBar
                 var tex=sprite.texture;
                 // Source coordinates from UI_BackgroundTable (3863 x 2185).
                 // Skip the perforated top rail. Row one already supplies the divider.
-                const float leatherTop=36f, lowerEdge=119f;
+                const float leatherTop=Routing.CropTop, lowerEdge=Routing.CropEnd;
                 void Strip(string name,float a,float b,float x1,float x2,float u1,float u2)
                 {
                     var piece=Box(frame,name);
@@ -109,20 +109,6 @@ namespace WotRServiceBar
                 }
             }
             return frame;
-        }
-
-        internal static RectTransform Shadow(RectTransform row,Image source)
-        {
-            var root=Box(row,"Shadow");
-            Ignore(root);
-            root.SetAsFirstSibling();
-            for(int i=1;i<=6;i++)
-            {
-                var strip=Box(root,"Falloff");
-                Place(strip,0,0,1,0,i,-i*1.5f,-i,0);
-                Paint(strip,new Color(0,0,0,.065f),source);
-            }
-            return root;
         }
     }
 }

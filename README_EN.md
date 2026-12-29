@@ -7,12 +7,12 @@
 **WotR Service Bar** gives mod tabs their own row in *Pathfinder: Wrath of the Righteous*. The original menu and close button stay on top. Each supported mod gets a single tab below, with its own subpages inside.
 
 > [!IMPORTANT]
-> **v0.3.1 introduces the native two-row menu for the PC mouse and keyboard UI (in-game verified).** Settings are available in English and Chinese.
+> **v0.3.2 refines the native two-row menu for the PC mouse and keyboard UI (draw order, tapered wings, and label vertical centering).** Settings are available in English and Chinese.
 
 ## Installation
 
 1. Install [Unity Mod Manager](https://www.nexusmods.com/site/mods/21) 0.27.14 or later. Close the game.
-2. Download [WotRServiceBar-0.3.1.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.3.1/WotRServiceBar-0.3.1.zip) from [Releases](https://github.com/cccccjjjjoker/wotr-service-bar/releases/latest) and drag it to UMM's Mods tab. For manual installs, place `Info.json` and `WotRServiceBar.dll` directly under `Mods/WotRServiceBar/`.
+2. Download [WotRServiceBar-0.3.2.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.3.2/WotRServiceBar-0.3.2.zip) from [Releases](https://github.com/cccccjjjjoker/wotr-service-bar/releases/latest) and drag it to UMM's Mods tab. For manual installs, place `Info.json` and `WotRServiceBar.dll` directly under `Mods/WotRServiceBar/`.
 3. Enable a supported mod. Restart the game, check UMM with `Ctrl + F10`, then open your inventory. VA2 can be the only provider.
 
 ## Supported tabs

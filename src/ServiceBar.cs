@@ -32,7 +32,7 @@ namespace WotRServiceBar
                 harmony.PatchAll(typeof(Main).Assembly);
                 entry.OnGUI = Options.Draw;
                 entry.OnSaveGUI = Options.Apply;
-                entry.Logger.Log("Service Bar 0.3.1 ready (PC).");
+                entry.Logger.Log("Service Bar 0.3.2 ready (PC).");
                 Ready=true;
                 return true;
             }

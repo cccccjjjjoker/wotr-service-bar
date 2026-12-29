@@ -3,6 +3,9 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Collections.Generic;
 
 class Smoke
@@ -39,6 +42,7 @@ class Smoke
         };
         var dll=Assembly.LoadFrom(args[1]);
         var game=Assembly.LoadFrom(Path.Combine(managed,"Assembly-CSharp.dll"));
+        VerifyLayering(dll);
         VerifyState(game,dll);
         if(args.Length>=6)
         {
@@ -47,7 +51,6 @@ class Smoke
             var editor=Get(va,"VisualAdjustments2.UI.ServiceWindowsPCViewModified");
             Assert(patch.GetField("swPCView").FieldType==editor,"VA2 editor field");
             Assert(patch.GetField("pcview").FieldType==editor.GetField("m_ServiceWindowMenuPcView").FieldType,"VA2 menu field");
-            Assert(!dll.GetReferencedAssemblies().Any(a=>a.Name=="VisualAdjustments2"),"VA2 hard dependency");
             Console.WriteLine("VA2 optional editor and toolbar contracts OK");
         }
         var merge=Get(harmony,"HarmonyLib.HarmonyMethodExtensions").GetMethod("GetMergedFromMethod");
@@ -133,6 +136,29 @@ class Smoke
             Console.WriteLine("Verified both archived mod DLLs.");
         }
         Console.WriteLine("Offline smoke OK");
+    }
+
+    // Inspect the built assembly without invoking Unity native methods.
+    static void VerifyLayering(Assembly dll)
+    {
+        using var file=File.OpenRead(dll.Location);
+        using var pe=new PEReader(file);
+        var md=pe.GetMetadataReader();
+        var refs=md.MemberReferences.ToLookup(h=>md.GetString(md.GetMemberReference(h).Name));
+        Assert(!refs.Contains("set_overrideSorting") && !refs.Contains("set_sortingOrder"),"Unexpected canvas override");
+        Assert(!md.TypeReferences.Any(h=>md.GetString(md.GetTypeReference(h).Name)=="GraphicRaycaster"),"Extra raycaster");
+        Assert(!md.MethodDefinitions.Any(h=>md.GetString(md.GetMethodDefinition(h).Name)=="Update"),"Frame polling");
+        Assert(!dll.GetReferencedAssemblies().Any(a=>a.Name=="VisualAdjustments2"),"VA2 hard dependency");
+        var bar=Get(dll,"WotRServiceBar.Bar");
+        const BindingFlags instance=BindingFlags.NonPublic|BindingFlags.Instance;
+        var bytes=bar.GetMethod("Mount",instance).GetMethodBody().GetILAsByteArray();
+        // ldfld Bar.dock followed by callvirt Transform.SetAsLastSibling.
+        int dock=bar.GetField("dock",instance).MetadataToken;
+        int last=MetadataTokens.GetToken(refs["SetAsLastSibling"].Single());
+        byte[] move=[0x7b,..BitConverter.GetBytes(dock),0x6f,..BitConverter.GetBytes(last)];
+        Assert(bytes.AsSpan().IndexOf(move)>=0,"Second row must draw after Top");
+        Assert(Get(dll,"WotRServiceBar.WingGraphic").BaseType.Name=="MaskableGraphic","Hanging mesh base");
+        Console.WriteLine("Dock order, inherited canvases, hanging mesh and event-driven UI OK");
     }
 
     static void VerifyState(Assembly game,Assembly dll)

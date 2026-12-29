@@ -27,6 +27,7 @@ namespace WotRServiceBar
         readonly List<(LayoutElement element,float width,float height,float preferred)> sizes=
             new List<(LayoutElement,float,float,float)>();
         readonly List<NativeFrame.Divider> dividers=new List<NativeFrame.Divider>();
+        readonly List<TabAlignment> captions=new List<TabAlignment>();
         Transform endSeparator;
         bool showEnd;
         RectTransform exit,frame;
@@ -76,9 +77,11 @@ namespace WotRServiceBar
             {
                 var element=child.GetComponent<LayoutElement>();
                 var separator=child.Find("Separator") as RectTransform;
-                if(element==null || element.ignoreLayout || separator==null) continue;
+                if(element==null || element.ignoreLayout) continue;
+                captions.Add(new TabAlignment(child));
                 sizes.Add((element,element.minWidth,element.minHeight,element.preferredHeight));
                 element.minHeight=element.preferredHeight=0;
+                if(separator==null) continue;
                 dividers.Add(new NativeFrame.Divider(separator));
                 endSeparator=separator;
             }
@@ -88,6 +91,7 @@ namespace WotRServiceBar
                 endSeparator.gameObject.SetActive(false);
             }
             frame=NativeFrame.Create(sub,windows,top);
+            RowHitRegion.Backing(frame);
             if(replacement!=null) replacement.enabled=false;
             if(close==null || close.GetComponent<OwlcatButton>()==null)
             {
@@ -141,6 +145,7 @@ namespace WotRServiceBar
             sub.localPosition=(a+b)*.5f;
             sub.sizeDelta=new Vector2((b.x-a.x)/sub.localScale.x,(b.y-a.y)/sub.localScale.y);
             foreach(var divider in dividers) divider.Fit(sub.rect.height);
+            foreach(var caption in captions) caption.Fit(sub.rect.height);
             if(exit==null || close==null) return;
             var left=sub.InverseTransformPoint(close.TransformPoint(close.rect.min));
             var right=sub.InverseTransformPoint(close.TransformPoint(close.rect.max));
@@ -159,6 +164,7 @@ namespace WotRServiceBar
         public void Dispose()
         {
             tooltip?.Dispose();
+            foreach(var caption in captions) caption.Restore();
             foreach(var divider in dividers) divider.Restore();
             if(endSeparator!=null) endSeparator.gameObject.SetActive(showEnd);
             foreach(var item in sizes)

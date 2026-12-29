@@ -58,7 +58,41 @@ static class Scenarios
             Check(Math.Abs(row.Height-53.25f*percent/100f)<.001f);
             Check(Math.Abs(471.5f-bottom-row.Extra)<.001f);
             Check(row.Extra>0 && row.Extra<row.Height);
+            // Top's y=113 specular line and first-row label must clear row two.
+            Check(row.Drop>53.25f-(119-113.5f)*.5f);
+            Check(row.Drop-5.3f>34.25f+17.9f/2);
+            float h=row.Height;
+            float ink=h*.5f-Routing.InkOffset(h);
+            Check(Math.Abs(ink-39*h/83)<.001f);
+            Check(Math.Abs((ink-11*h/83)-(67*h/83-ink))<.001f);
+            Check(ink-11*h/83>17.9f/2 && 11*h/83>2/scale);
+            float hoverY=Routing.HoverY(h,.5f,1,28.331848f);
+            Check(Math.Abs(h*.5f-hoverY+28.331848f/2-ink)<.001f);
+            // The inherited 15.281 is the top pivot, already near the target.
+            Check(Math.Abs(hoverY-15.281f)<.5f && ink>14.166f && h-ink>14.166f);
+
+            // Both sides of the slant, open parchment, and both close icons.
+            float taper=Routing.WingInset(400,h);
+            Check(Math.Abs(taper-h*.72f)<.001f);
+            foreach(float fraction in new[]{.01f,.25f,.5f,.99f})
+            {
+                float x=taper*fraction;
+                Check(!Routing.Covers(true,400,h,x-.1f,h*fraction));
+                Check(Routing.Covers(true,400,h,x+.1f,h*fraction));
+                Check(!Routing.Covers(true,400,h,400-x+.1f,h*fraction));
+                Check(Routing.Covers(true,400,h,400-x-.1f,h*fraction));
+                Check(Routing.Covers(false,400,h,x-.1f,h*fraction));
+            }
+            Check(!Routing.Covers(true,400,h,-100,5));
+            Check(!Routing.Covers(true,400,h,500,5));
+            Check(!Routing.Covers(false,1920,h,1920-35.75f,34.25f-row.Drop));
+            Check(Routing.Covers(false,1920,h,1920-35.75f,h/2));
+            Check(Routing.Covers(false,1920,h,1900,0));
+            Check(!Routing.Covers(false,1920,h,1900,h));
+            Check(!Routing.Covers(false,1920,0,1900,0));
         }
+        Check(Routing.Taper(16)==24 && Routing.Taper(100)==42);
+        Check(Routing.WingInset(40,50)<=14.01f);
         var normal=new Routing.RowGeometry(68.5f,92,1);
         Check(Math.Abs(normal.Height-48.99f)<.001f);
         Check(Math.Abs(normal.Drop-51.25f)<.001f);
@@ -77,6 +111,12 @@ static class Scenarios
                 Check(p.Equal==(!p.Hanging && count>=4));
                 Check(p.Capacity<=count && p.Capacity>=(count==0 ? 0 : 1));
                 Check(p.Paging==(p.Capacity<count));
+                if(p.Hanging && count>0)
+                {
+                    float safety=Routing.Taper(53.25f)+5.2f*(float)Math.Sqrt(1+.72*.72);
+                    Check(p.Inset>safety);
+                    if(p.Paging) Check(p.ArrowWidth>0 && p.Inset-p.ArrowWidth>safety);
+                }
                 Check(2*p.Inset+p.Width*p.Capacity<=width+.01f);
                 if(count>0 && width>=640) Check(p.Width>=155.99f);
                 if(count>0 && count<=3 && width>=960) Check(Math.Abs(p.Width-257.14285f)<.01f);

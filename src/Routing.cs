@@ -90,17 +90,40 @@ namespace WotRServiceBar
             }
         }
 
+        // Top-origin pixel rows of UI_BackgroundTable. The 2px overlap lies
+        // entirely inside the upper bevel, so it moves the whole row only.
+        internal const float CropTop=36, CropEnd=119, LeatherTop=47, LeatherEnd=103;
+        internal static float InkOffset(float height) =>
+            height*(.5f-((LeatherTop+LeatherEnd)*.5f-CropTop)/(CropEnd-CropTop));
+
+        internal static float HoverY(float height,float anchor,float pivot,float hoverHeight) =>
+            InkOffset(height)+(.5f-anchor)*height+(pivot-.5f)*hoverHeight;
+
+        internal static float Taper(float height) => Math.Max(24f,Math.Min(42f,.72f*height));
+        internal static float WingInset(float width,float height) => Math.Min(Taper(height),width*.35f);
+
+        // x from left and depth from top, in row-local coordinates.
+        internal static bool Covers(bool hanging,float width,float height,float x,float depth)
+        {
+            if(height<=0 || depth<0 || depth>=height) return false;
+            float inset=hanging ? WingInset(width,height)*depth/height : 0;
+            return x>=inset && x<width-inset;
+        }
+
         internal readonly struct Plan
         {
             internal readonly bool Hanging,Equal,Paging;
             internal readonly int Capacity,Inset;
             internal readonly float Width;
+            internal float ArrowWidth => Math.Min(54,Hanging ? Math.Max(0,Inset-50) : Inset*.48f);
             internal Plan(float available,float native,int count,LayoutMode mode)
             {
                 Hanging=mode==LayoutMode.Hanging || (mode==LayoutMode.Auto && count<=3);
                 Equal=!Hanging && count>=4;
                 // Keep room for the 30-unit overhang on either side of SelectedImage.
-                int edge=Math.Min(60,(int)(available*.12f));
+                // Hanging needs room for up to 42 units of taper plus the metal trim.
+                int edge=Hanging ? Math.Min(60,Math.Max(0,(int)((available-1)/2))) :
+                    Math.Min(60,(int)(available*.12f));
                 float inner=Math.Max(1,available-2*edge);
                 const int minimum=156;
                 Paging=count>Math.Max(1,(int)(inner/minimum));

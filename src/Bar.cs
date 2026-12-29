@@ -22,16 +22,33 @@ namespace WotRServiceBar
         void OnDestroy() => Current?.Dispose();
     }
 
-    // Give row two the overlap without changing the native draw order or
-    // clipping SelectedImage. The lower close icon also stays in its own hit area.
+    // The upper row yields only the painted portion of the overlap. Keep
+    // both close buttons in their own rows even when their rects intersect.
     internal sealed class RowHitRegion : MonoBehaviour, ICanvasRaycastFilter
     {
         [NonSerialized] internal RectTransform Area;
-        [NonSerialized] internal bool Inside;
+        [NonSerialized] internal bool Inside,Hanging;
+
+        internal static RowHitRegion Backing(RectTransform row)
+        {
+            // Block click-through between buttons, never in the transparent corners.
+            var block=Box(row,"RowHitArea");
+            NativeFrame.Ignore(block);
+            block.SetAsFirstSibling();
+            Paint(block,Color.clear,null,true);
+            var hits=block.gameObject.AddComponent<RowHitRegion>();
+            hits.Area=row;
+            hits.Inside=true;
+            return hits;
+        }
+
         public bool IsRaycastLocationValid(Vector2 point,Camera camera)
         {
-            return Area==null || !Area.gameObject.activeInHierarchy ||
-                RectTransformUtility.RectangleContainsScreenPoint(Area,point,camera)==Inside;
+            if(Area==null || !Area.gameObject.activeInHierarchy ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(Area,point,camera,out var local))
+                return !Inside;
+            var r=Area.rect;
+            return Routing.Covers(Hanging,r.width,r.height,local.x-r.xMin,r.yMax-local.y)==Inside;
         }
     }
 
@@ -44,6 +61,7 @@ namespace WotRServiceBar
             internal LayoutElement Element;
             internal RectTransform Separator;
             internal NativeFrame.Divider Divider;
+            internal TabAlignment Alignment;
             internal TMP_Text Label;
             internal string Original;
             internal TabSetting Setting;
@@ -66,6 +84,7 @@ namespace WotRServiceBar
                 Separator=View.transform.Find("Separator") as RectTransform;
                 if(Separator!=null) Divider=new NativeFrame.Divider(Separator);
                 Label=View.transform.Find("Label")?.GetComponent<TMP_Text>();
+                Alignment=new TabAlignment(View.transform,Label);
                 Original=Source.transform.Find("Label")?.GetComponent<TMP_Text>()?.text;
                 if(string.IsNullOrWhiteSpace(Original)) Original=Label?.text;
                 if(Label!=null)
@@ -94,8 +113,10 @@ namespace WotRServiceBar
         readonly Dictionary<RectTransform,Vector2> shifts=new Dictionary<RectTransform,Vector2>();
         readonly Dictionary<int,Page> pages=new Dictionary<int,Page>();
         readonly NativeUI ui;
-        RectTransform dock,row,host,frame,shadow,previous,next,inventory;
-        RowHitRegion upperHits;
+        RectTransform dock,row,host,frame,previous,next,inventory;
+        RowHitRegion upperHits,lowerHits;
+        WingGraphic wing;
+        TabAlignment previousFit,nextFit;
         HorizontalLayoutGroup layout;
         ContentSizeFitter fitter;
         BarOwner owner;
@@ -137,7 +158,9 @@ namespace WotRServiceBar
             menu.SetSiblingIndex(windows.childCount-1);
             dock=Box(menu,"WotR_ServiceBar");
             dock.gameObject.SetActive(false);
-            dock.SetAsFirstSibling();
+            // Native tab canvases inherit sorting. Draw over their lower claws
+            // in the same canvas, without reordering any buttons.
+            dock.SetAsLastSibling();
             // Inactive staging prevents the copied provider controls from receiving input
             // or running Awake. Top itself retains its native HorizontalLayoutGroupWorkaround.
             row=Object.Instantiate(top,dock,false);
@@ -159,7 +182,8 @@ namespace WotRServiceBar
             fitter.verticalFit=ContentSizeFitter.FitMode.Unconstrained;
             frame=NativeFrame.Create(row,windows,top);
             upperHits=top.GetComponent<RowHitRegion>() ?? top.gameObject.AddComponent<RowHitRegion>();
-            shadow=NativeFrame.Shadow(row,template.GetComponent<Image>());
+            wing=WingGraphic.Create(row,frame);
+            lowerHits=RowHitRegion.Backing(row);
             foreach(var tab in tabs) tab.Mount(template,row);
             lastSeparator=vanilla.LastOrDefault()?.Find("Separator");
             if(lastSeparator!=null && top.Cast<Transform>().LastOrDefault(t=>t.gameObject.activeSelf && t.GetComponent<Tab>()!=null)==lastSeparator.parent)
@@ -231,6 +255,7 @@ namespace WotRServiceBar
                 dock.gameObject.SetActive(!takeover && visible.Count>0);
                 visual?.Visible(takeover);
                 upperHits.Area=takeover ? visual.Sub : row;
+                upperHits.Hanging=false;
                 if(visible.Count!=0)
                 {
                     plan=new Routing.Plan(dock.rect.width,inventory.rect.width,visible.Count,Main.Config.Layout);
@@ -244,7 +269,7 @@ namespace WotRServiceBar
             finally { busy=false; }
         }
 
-        RectTransform Arrow(int direction)
+        RectTransform Arrow(int direction,out TabAlignment fit)
         {
             var button=Object.Instantiate(inventory,row,false);
             button.name=direction<0 ? "Previous" : "Next";
@@ -288,8 +313,10 @@ namespace WotRServiceBar
                     caption.raycastTarget=false;
                     Place(caption.rectTransform,0,0,1,1);
                 }
+                fit=new TabAlignment(fallback,fallback.GetComponentInChildren<TMP_Text>(true));
                 return fallback;
             }
+            fit=new TabAlignment(button,label);
             label.text=text;
             control.SetActiveLayer("Normal");
             control.OnLeftClick.RemoveAllListeners();
@@ -309,13 +336,17 @@ namespace WotRServiceBar
             int offset=plan.Hanging ? 0 : Mathf.RoundToInt(center);
             layout.padding=new RectOffset(plan.Inset+offset,plan.Inset-offset,0,0);
             layout.childForceExpandWidth=plan.Equal;
-            shadow.gameObject.SetActive(plan.Hanging);
+            frame.gameObject.SetActive(!plan.Hanging);
+            wing.gameObject.SetActive(plan.Hanging);
+            lowerHits.Hanging=plan.Hanging;
+            upperHits.Hanging=!takeover && plan.Hanging;
             for(int i=0;i<visible.Count;i++)
             {
                 var tab=visible[i];
                 bool show=i>=first && i<first+count;
                 tab.View.gameObject.SetActive(show);
                 if(!show) continue;
+                tab.Alignment.Fit(dock.rect.height);
                 tab.Element.minWidth=tab.Element.preferredWidth=plan.Equal ? 0 : plan.Width;
                 tab.Element.flexibleWidth=plan.Equal ? 1 : 0;
                 if(tab.Separator!=null)
@@ -324,11 +355,13 @@ namespace WotRServiceBar
                     tab.Separator.gameObject.SetActive(i<first+count-1);
                 }
             }
-            if(plan.Paging && previous==null) { previous=Arrow(-1); next=Arrow(1); }
+            if(plan.Paging && previous==null) { previous=Arrow(-1,out previousFit); next=Arrow(1,out nextFit); }
             if(previous==null) return;
             previous.gameObject.SetActive(plan.Paging && first>0);
             next.gameObject.SetActive(plan.Paging && first+count<visible.Count);
-            float width=Mathf.Min(54,plan.Inset*.48f);
+            previousFit.Fit(dock.rect.height);
+            nextFit.Fit(dock.rect.height);
+            float width=plan.ArrowWidth;
             Place(previous,0,0,0,1,plan.Inset-width,0,plan.Inset,0);
             Place(next,1,0,1,1,-plan.Inset,0,width-plan.Inset,0);
         }

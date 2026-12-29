@@ -13,13 +13,13 @@
 *布局示意图，演示同时启用三个 MOD 时的菜单层级。实际按钮和字体从游戏界面读取。*
 
 > [!IMPORTANT]
-> **v0.3.1 为 PC 鼠标键盘界面原生双层菜单版本，已完成实机验证。** 本包只含框架。需要至少一个支持的页面才会出现第二行，只接入 VA2 时也会出现。
+> **v0.3.2 为 PC 鼠标键盘界面原生双层菜单更新版（基于已实机验证的 v0.3.1，优化了选框层级、斜翼收边与文字垂直居中）。** 本包只含框架。需要至少一个支持的页面才会出现第二行，只接入 VA2 时也会出现。
 
 ## 如何安装
 
 **前置要求**为 [Unity Mod Manager (UMM)](https://www.nexusmods.com/site/mods/21) 0.27.14 或更高版本，使用 PC 鼠标键盘界面。
 
-1. 退出游戏，前往 [Releases](https://github.com/cccccjjjjoker/wotr-service-bar/releases/latest) 下载 [WotRServiceBar-0.3.1.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.3.1/WotRServiceBar-0.3.1.zip)。
+1. 退出游戏，前往 [Releases](https://github.com/cccccjjjjoker/wotr-service-bar/releases/latest) 下载 [WotRServiceBar-0.3.2.zip](https://github.com/cccccjjjjoker/wotr-service-bar/releases/download/v0.3.2/WotRServiceBar-0.3.2.zip)。
 2. 将 ZIP 拖入 UMM 的 Mods 页签。手动安装时，确保 `Mods/WotRServiceBar/` 下直接放着 `Info.json` 和 `WotRServiceBar.dll`。
 3. 启用下表中的机械飞升、魔域或 VA2，或其他已接入框架的 MOD。重启游戏后按 `Ctrl + F10` 确认框架已启用，打开物品栏查看第二行。
 
